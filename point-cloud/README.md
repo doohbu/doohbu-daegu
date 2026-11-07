@@ -11,6 +11,7 @@
 ## 이 폴더에 있는 것 · 없는 것
 
 - **있는 것:** `tools/` 아래 파이썬 · 셸 도구 44개 (아래 표).
+  - `tools/` 는 작업 폴더에서 내보낸 사본이다. 여기서 직접 고치면 다음 내보내기에서 덮인다. 아래 표는 내보낼 때 자동으로 다시 만든다.
 - **일부러 뺀 것:** 거리뷰 사진, 점구름 · 메시 · 그림 같은 복원 결과, 모델 가중치, 외부 코드(`third_party/`), 가상환경.
   - 거리뷰 사진과 거기서 나온 결과는 올리지 않는다(제3자 서비스의 이용 조건, 얼굴 · 번호판 개인정보 때문). 사진을 쓰려면 먼저 해당 서비스의 이용 조건을 확인할 것.
   - `.gitignore` 가 사진 · 이미지 · 점구름 · 가중치 파일이 실수로 올라가지 않게 막는다.
@@ -24,6 +25,7 @@
 
 ## 도구 (파일마다 머리말 첫 줄)
 
+<!-- tools-table:start -->
 | 파일 | 설명 |
 |---|---|
 | `after_sfm.sh` | 전체 SfM 이 끝난 뒤 대조 (6절). 사용: bash after_sfm.sh |
@@ -70,6 +72,7 @@
 | `views_gpu.py` | views.render 의 GPU 판 (torch grid_sample). 같은 규약 (views.view_R · cube.face_R), ss 배 크게 그린 뒤 평균으로 줄인다. |
 | `vworld_outlines.py` | v5 빌더와 같은 규칙으로 V-World 동 윤곽을 캐시 파일에서 읽는다 (네트워크 안 씀, 원본 읽기만). |
 | `wall_table.py` | 벽마다 세 근거의 입면 자리 (V-World 윤곽 기준) 를 한 표로. 사용: python wall_table.py <vggt.json> <colmap.json> <mesh.json> <out.csv> |
+<!-- tools-table:end -->
 
 ## 실행 환경
 
