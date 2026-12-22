@@ -90,7 +90,7 @@ def main():
              'height_source': {'kind': 'demo', 'method': '예제 값'}, 'floors': floors, 'floor_lines': [round(h / floors * i, 3) for i in range(floors + 1)],
              'floor_lines_source': {'kind': 'demo'}, 'outline': A, 'walls': walls('A', A, base, base + h),
              'mesh': {'path': 'a.glb', 'base_y': 0, 'height': 30.0}},
-            {'id': 'B', 'name': 'B동', 'use': 'office', 'base_y': 4.5, 'height': 18, 'roof_height': 17, 'height_source': {'kind': 'demo', 'method': '예제 값'},
+            {'id': 'B', 'name': 'B동', 'use': 'office', 'caution': '동쪽 끝은 실제로 한 층 낮다 (예제)', 'base_y': 4.5, 'height': 18, 'roof_height': 17, 'height_source': {'kind': 'demo', 'method': '예제 값'},
              'floors': 5, 'outline': B, 'walls': walls('B', B, 4.5, 22.5)},
             {'id': 'C', 'base_y': 0, 'height': 9, 'height_source': {'kind': 'unknown'}, 'outline': C}],
         'roads': [{'type': 'residential', 'points': [[-90, -28], [90, -28]]}]}

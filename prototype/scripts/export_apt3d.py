@@ -151,6 +151,14 @@ def read_heights(path):
     return out
 
 
+def read_notes(path):
+    with open(path, encoding='utf-8-sig', newline='') as f:
+        rows = csv.DictReader(f)
+        if not {'dong', '비고'} <= set(rows.fieldnames or []):
+            raise ValueError(f'{path} 에 dong · 비고 열이 없다 (있는 열: {rows.fieldnames})')
+        return {r['dong'].strip().removesuffix('동'): r['비고'].strip() for r in rows if (r['비고'] or '').strip()}
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--model', type=Path, required=True, help='buildings/*.glb · model.glb · scene.json 이 있는 폴더')
@@ -159,6 +167,7 @@ def main():
     a.add_argument('--complex', help='--attributes 에서 이 단지 이름 (buld_nm) 만 본다')
     a.add_argument('--heights', type=Path, help='높이 표 csv')
     a.add_argument('--heights-kind', choices=('estimated', 'measured'), default='estimated', help='표의 높이를 무엇으로 적을지 (기본 추정)')
+    a.add_argument('--notes', type=Path, help='모델이 실제와 다른 곳을 적은 csv (dong · 비고 열). 높이는 바꾸지 않는다')
     a.add_argument('--out', type=Path, required=True)
     a.add_argument('--id', default='site')
     a.add_argument('--name', default='복원 단지')
@@ -173,15 +182,16 @@ def main():
     info = json.loads((o.model / 'scene.json').read_text(encoding='utf-8'))['info']
     towers = json.loads(o.outlines.read_text(encoding='utf-8'))['towers']
     heights = read_heights(o.heights) if o.heights else {}
+    notes = read_notes(o.notes) if o.notes else {}
     props = {}
     if o.attributes:
         for f in json.loads(o.attributes.read_text(encoding='utf-8'))['features']:
             p = f['properties']
             if p.get('buld_dong_nm') and o.complex in (None, p.get('buld_nm')):
                 props[p['buld_dong_nm'].removesuffix('동')] = p
-    unknown = set(heights) - {t['name'] for t in info['towers']}
+    unknown = (set(heights) | set(notes)) - {t['name'] for t in info['towers']}
     if unknown:
-        sys.exit(f'높이 표의 동을 모델에서 찾지 못했다: {sorted(unknown)}')
+        sys.exit(f'표의 동을 모델에서 찾지 못했다: {sorted(unknown)}')
     (out / 'buildings').mkdir(parents=True, exist_ok=True)
     (out / 'textures').mkdir(exist_ok=True)
     buildings, used = [], set()
@@ -216,7 +226,7 @@ def main():
             'height': round(h, 3), 'roof_height': lines[-1], 'height_source': src, 'floors': t['floors'],
             'floors_source': {'kind': 'register', 'method': '건축물대장 · V-World 층수'}, 'floor_lines': lines,
             'floor_lines_source': {'kind': 'rule', 'method': '모델의 층고를 높이에 맞춰 늘이거나 줄인 값'},
-            **floor,
+            **floor, **({'caution': f'{notes[name]}. 모델에는 없으니 그 부분의 조명 길이는 쓰지 않는다'} if name in notes else {}),
             'outline': outline, 'outline_source': {'kind': 'register', 'method': towers[name].get('used', '')},
             'walls': walls, 'mesh': {'path': f'buildings/{name}.glb', 'base_y': base, 'height': model_h}})
     used |= slim_glb(o.model / 'model.glb', out / 'buildings' / 'scenery.glb', out / 'textures', SCENERY)

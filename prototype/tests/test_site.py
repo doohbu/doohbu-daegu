@@ -52,6 +52,17 @@ def models(pg, site):
         R.add('모델 바닥이 자료의 바닥과 맞음', all(-3 < v < .05 for v in tops.values()), f'모델 밑 − 바닥 높이 {min(tops.values()):.2f}…{max(tops.values()):.2f} m (밑동은 땅에 묻힘)')
 
 
+def cautions(pg, site):
+    want = {b['id']: b['caution'] for b in site['buildings'] if b.get('caution')}
+    shown = {}
+    for b in site['buildings']:
+        pg.evaluate("""id=>{const V=__t.THREE.Vector3,r=__t.records().find(r=>r.id===id),w=r.walls[0];
+          __t.select({point:new V(w.a[0],w.y0+1,w.a[1]),normal:new V(w.normal[0],0,w.normal[1]),buildingId:id,isBuilding:true,isSky:false});__t.clear();}""", b['id'])
+        if pg.locator('#buildingCaution').is_visible():
+            shown[b['id']] = pg.inner_text('#buildingCaution')
+    R.add('실제와 다른 곳 알림', shown.keys() == want.keys() and all(want[i] in shown[i] for i in want), f'{len(shown)}/{len(want)}동 {list(shown)}')
+
+
 def installs(pg, site, count):
     rec = {r['id']: r for r in pg.evaluate('()=>__t.records()')}
     solid = list(rec.values())
@@ -195,6 +206,8 @@ def main():
         if o.part in (None, '모델'):
             with R.guard('B1 · B2'):
                 models(pg, site)
+            with R.guard('실제와 다른 곳 알림'):
+                cautions(pg, site)
         if o.part in (None, '설치'):
             with R.guard('B3 · B4'):
                 plan = installs(pg, site, 2)

@@ -235,6 +235,7 @@
    "id": "B",
    "name": "B동",
    "use": "office",
+   "caution": "동쪽 끝은 실제로 한 층 낮다 (예제)",
    "base_y": 4.5,
    "height": 18,
    "roof_height": 17,

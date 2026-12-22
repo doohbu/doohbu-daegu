@@ -11,6 +11,6 @@
 .tone{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px;flex:none}.tone.rgb{background:conic-gradient(#f33,#fd3,#3f5,#3df,#53f,#f3c,#f33)}
 .entry{justify-content:flex-start;align-items:center}.entry .tone{margin-right:0}
 .metrics b{color:#78d7ff}
-.building{display:grid;gap:3px;padding:9px 12px;margin-bottom:8px;border:1px solid #2b455c;background:#11293b;border-radius:10px;font-size:11px;line-height:1.45}.building strong{font-size:12px}.building span{color:#e1bb81}
+.building{display:grid;gap:3px;padding:9px 12px;margin-bottom:8px;border:1px solid #2b455c;background:#11293b;border-radius:10px;font-size:11px;line-height:1.45}.building strong{font-size:12px}.building span{color:#e1bb81}.building .warn{color:#ffafb3}
 .sel-panel{border:1px solid #67d4ff;border-radius:12px;padding:0 12px 2px;margin-top:10px;background:#0c2235}.sel-panel h3{margin-top:12px}
 .controls input[type=number]{width:100%;min-width:0;background:#102638;color:#eaf5ff;border:1px solid #3d556c;border-radius:7px;padding:5px 7px;font-size:12px}

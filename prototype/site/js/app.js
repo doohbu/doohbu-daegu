@@ -353,6 +353,7 @@ function showBuilding(id){
   $('buildingInfo').hidden=false;
   $('buildingName').textContent=(b.name||`건물 ${b.id}`)+(more.length?' · '+more.join(' · '):'');
   $('buildingHeight').textContent=`높이 ${b.height.toFixed(1)} m · ${heightLabel(b.height_source)}`;
+  $('buildingCaution').hidden=!b.caution;$('buildingCaution').textContent=b.caution?`⚠ 실제와 다른 곳: ${b.caution}`:'';
 }
 
 /** 조명이 건물을 뚫는지, 붙을 면이 있는지 본다. error 가 있으면 설치하지 않는다. */
