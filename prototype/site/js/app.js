@@ -1,10 +1,17 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { snapStripEnd, washDirection, floodDirection, surfacePoint, distance } from './placement.js';
+import { snapStripEnd, washDirection, floodDirection, panToward, surfacePoint, distance } from './placement.js';
+import { TOLERANCE, penetration, pointInside, unsupportedOnWall, outsideRoof, nearestWall, anchorOf, anchorToWorld } from './geometry.js';
+import { readSite, heightLabel, heightSummary } from './site.js';
+import { loadGLB } from './glb.js';
 
 const $ = (id) => document.getElementById(id);
 const canvasHost = $('viewport');
 const WELCOME = '건물의 시작 지점을 클릭하세요.';
+// 화면에 보이는 근사 색이다. 실제 등기구 색과 다를 수 있다.
+const TONES = { '3000K':'#ffb46b', '6500K':'#fff9fd' };
+const TONE_NAMES = { '3000K':'3000K 전구색', '6500K':'6500K 백색', rgb:'RGB' };
+const KIND_NAMES = { line:'라인조명', indirect:'간접조명', flood:'투광기' };
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x07121d);
 scene.fog = new THREE.FogExp2(0x07121d, 0.00065);
@@ -36,9 +43,12 @@ scene.add(ground);
 const grid = new THREE.GridHelper(1000, 40, 0x41656e, 0x27464b);
 grid.position.y=-0.11;
 scene.add(grid);
+// 클릭을 판정하는 면 (윤곽의 벽 + 지붕) 과 보이는 모델을 나눈다. buildingMesh 는 판정용이고 화면에 그리지 않는다.
 let buildingMesh=null;
-let triangleEnds=[];
+let pickFaces=[];            // 삼각형 번호 → {record, wall} (지붕은 wall = null)
 let buildingRecords=[];
+let site=null;
+let home={position:[360,390,530],target:[0,24,0]};
 let installed=[];
 let selectedId=null;
 let pending=[];
@@ -50,7 +60,9 @@ const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const markerGroup = new THREE.Group();
 const lightGroup = new THREE.Group();
-scene.add(markerGroup,lightGroup);
+const modelGroup = new THREE.Group();
+const sceneryGroup = new THREE.Group();
+scene.add(markerGroup,lightGroup,modelGroup,sceneryGroup);
 const tempV=new THREE.Vector3();
 const labels = document.createElement('div');
 labels.style.cssText='position:absolute;inset:0;pointer-events:none;overflow:hidden;';
@@ -58,7 +70,8 @@ canvasHost.appendChild(labels);
 
 function setStatus(message){$('status').textContent=message;}
 function banner(message,kind=''){$('datasetBanner').textContent=message;$('datasetBanner').className='dataset-banner '+kind;}
-function currentColor(){return $('color').value;}
+let toneMode='3000K';                    // 다음에 설치할 조명의 색 방식
+function currentColor(){return toneMode==='rgb'?$('color').value:TONES[toneMode];}
 function currentIntensity(){return Number($('intensity').value);}
 function currentAngle(){return Number($('angle').value);}
 function currentElevation(){return Number($('elevation').value);}
@@ -66,28 +79,21 @@ function currentOffset(){return Number($('surfaceOffset').value)/100;}
 function currentSnap(){return $('snapAxis').checked;}
 function worldNormal(n){return new THREE.Vector3(...n).normalize();}
 function offsetPoint(point, normal, meters){return v3(surfacePoint(array3(point),array3(normal),meters));}
-function entryNormal(entry){
-  if(Array.isArray(entry.normal)&&entry.normal.length===3) return worldNormal(entry.normal);
-  // For V1 JSON imports without a saved surface normal, infer the nearest facade.
-  const record=buildingRecords.find(b=>String(b.id)===String(entry.buildingId));
-  if(!record||!Array.isArray(record.points)||record.points.length<2)return new THREE.Vector3(0,0,1);
-  const at=entry.points[0];
-  if(Number(record.height)&&at[1]>Number(record.height)-.3)return new THREE.Vector3(0,1,0);
-  let best=null,bestDist=Infinity;
-  for(let i=0;i<record.points.length;i++){
-    const a=record.points[i],b=record.points[(i+1)%record.points.length];
-    const ax=a[0],az=-a[1],bx=b[0],bz=-b[1],vx=bx-ax,vz=bz-az;
-    const t=THREE.MathUtils.clamp(((at[0]-ax)*vx+(at[2]-az)*vz)/(vx*vx+vz*vz||1),0,1);
-    const d=(at[0]-ax-t*vx)**2+(at[2]-az-t*vz)**2;
-    if(d<bestDist){bestDist=d;best=new THREE.Vector3(-vz,0,vx).normalize();}
-  }
-  if(!best)return new THREE.Vector3(0,0,1);
-  const cent=record.points.reduce((a,p)=>(a.x+=p[0],a.z-=p[1],a),{x:0,z:0});
-  cent.x/=record.points.length;cent.z/=record.points.length;
-  if(best.dot(new THREE.Vector3(at[0]-cent.x,0,at[2]-cent.z))<0)best.negate();
-  return best;
+const recordOf=id=>buildingRecords.find(b=>String(b.id)===String(id))||null;
+function inferNormal(record,at){
+  // V1 JSON 에는 면의 방향이 없다. 가장 가까운 벽 (꼭대기면 지붕) 으로 본다.
+  if(!record)return [0,0,1];
+  if(at[1]>record.base_y+record.roof_height-.3)return [0,1,0];
+  const w=nearestWall(record,at);return w?[w.normal[0],0,w.normal[1]]:[0,0,1];
+}
+function entryNormal(entry){return worldNormal(entry.normal);}
+/** 투광기의 정면: 벽이면 벽의 바깥쪽, 지붕이면 가장 가까운 변의 바깥쪽 */
+function frontOf(record,point,normal){
+  if(Math.abs(normal[1])<=.75)return [normal[0],0,normal[2]];
+  const w=record&&nearestWall(record,point);return w?[w.normal[0],0,w.normal[1]]:[0,0,1];
 }
 function v3(p){return new THREE.Vector3(p[0],p[1],p[2]);}
+const normal3=v=>[v.x,v.y,v.z].map(n=>Number(n.toFixed(6)));
 function array3(v){return [Number(v.x.toFixed(3)),Number(v.y.toFixed(3)),Number(v.z.toFixed(3))];}
 function disposeObject(node){node.traverse(obj=>{if(obj.geometry)obj.geometry.dispose();if(obj.material){if(Array.isArray(obj.material))obj.material.forEach(m=>m.dispose());else obj.material.dispose();}});}
 function resetGroup(group){while(group.children.length){const obj=group.children[0];group.remove(obj);disposeObject(obj);}}
@@ -99,52 +105,57 @@ function colorForBuilding(tags,id){const color = new THREE.Color(); const t=(tag
   const variation=((id*2654435761>>>0)%17-8)/100;
   return color.multiplyScalar(1+variation);
 }
-function makeBuildings(data){
-  if(buildingMesh){scene.remove(buildingMesh);disposeObject(buildingMesh);buildingMesh=null;}
-  buildingRecords=[];triangleEnds=[];
-  const parts=[];let count=0;
-  for(const b of (data.buildings||[])){
-    if(!b.points || b.points.length<3)continue;
-    const clean=b.points.filter(p=>Array.isArray(p)&&p.length>=2&&p.every(Number.isFinite));
-    if(clean.length<3)continue;
-    if(clean.length>3&&Math.hypot(clean[0][0]-clean[clean.length-1][0],clean[0][1]-clean[clean.length-1][1])<0.01)clean.pop();
-    if(clean.length<3)continue;
-    const shape=new THREE.Shape();shape.moveTo(clean[0][0],clean[0][1]);
-    for(let i=1;i<clean.length;i++)shape.lineTo(clean[i][0],clean[i][1]);
-    shape.closePath();
-    let g;
-    try{g=new THREE.ExtrudeGeometry(shape,{depth:Math.max(2,Math.min(300,Number(b.height)||12)),bevelEnabled:false,steps:1,curveSegments:1});}
-    catch(err){console.warn('Building geometry skipped',b.id,err);continue;}
-    g.rotateX(-Math.PI/2);
-    if(g.index){const plain=g.toNonIndexed();g.dispose();g=plain;}
-    const pa=g.getAttribute('position'),na=g.getAttribute('normal');
-    if(!pa||!na||pa.count%3!==0){g.dispose();continue;}
-    const bc=colorForBuilding(b.tags||{},Number(b.id)||count);
-    const colors=new Float32Array(pa.count*3);
-    for(let i=0;i<pa.count;i++){
-      const roof=na.getY(i)>0.5;
-      const shift=roof?0.68:1.0;
-      colors[i*3]=bc.r*shift;colors[i*3+1]=bc.g*shift;colors[i*3+2]=bc.b*shift;
+/** 벽 (왼쪽 아래부터 두 삼각형) 과 지붕 뚜껑. faces 에 삼각형마다 어느 면인지 적는다. */
+function buildingFaces(records,faces=null){
+  const pos=[],norm=[],col=[];
+  const push=(p,n,c)=>{pos.push(...p);norm.push(...n);col.push(c.r,c.g,c.b);};
+  records.forEach((b,index)=>{
+    const wall=colorForBuilding({building:b.use},Number(b.id)||index),roof=wall.clone().multiplyScalar(.68);
+    for(const w of b.walls){
+      const n=[w.normal[0],0,w.normal[1]],q=[[w.a[0],w.y0,w.a[1]],[w.b[0],w.y0,w.b[1]],[w.b[0],w.y1,w.b[1]],[w.a[0],w.y1,w.a[1]]];
+      for(const i of [0,1,2,0,2,3])push(q[i],n,wall);
+      faces?.push({record:b,wall:w},{record:b,wall:w});
     }
-    parts.push({p:pa.array,n:na.array,c:colors});
-    count+=pa.count/3;
-    triangleEnds.push(count);
-    buildingRecords.push(b);
-    g.dispose();
-  }
-  if(!parts.length){banner('건물 데이터를 찾지 못했습니다. 데이터 파일을 확인하세요.','error');return;}
-  const total=parts.reduce((v,p)=>v+p.p.length,0);
-  const pos=new Float32Array(total),norm=new Float32Array(total),col=new Float32Array(total);
-  let offset=0;
-  for(const p of parts){pos.set(p.p,offset);norm.set(p.n,offset);col.set(p.c,offset);offset+=p.p.length;}
+    const y=b.base_y+b.roof_height;
+    for(const t of THREE.ShapeUtils.triangulateShape(b.outline.map(p=>new THREE.Vector2(p[0],-p[1])),[])){
+      for(const i of t)push([b.outline[i][0],y,b.outline[i][1]],[0,1,0],roof);
+      faces?.push({record:b,wall:null});
+    }
+  });
   const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
-  g.setAttribute('normal',new THREE.BufferAttribute(norm,3));
-  g.setAttribute('color',new THREE.BufferAttribute(col,3));
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(norm,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
   g.computeBoundingSphere();
-  buildingMesh=new THREE.Mesh(g,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,metalness:.03,side:THREE.DoubleSide}));
-  buildingMesh.name='OSM_BUILDINGS';
+  return g;
+}
+function boxModel(records){
+  if(records.length)modelGroup.add(new THREE.Mesh(buildingFaces(records),new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,metalness:.03,side:THREE.DoubleSide})));
+}
+function makeBuildings(data){
+  buildingRecords=data.buildings;pickFaces=[];
+  buildingMesh=new THREE.Mesh(buildingFaces(buildingRecords,pickFaces),new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
+  buildingMesh.name='OSM_BUILDINGS';buildingMesh.visible=false;
   scene.add(buildingMesh);
+  boxModel(buildingRecords.filter(b=>!b.mesh));
+}
+/** 보이는 모델 (GLB). 못 읽은 건물은 벽 면을 그대로 그린다. 돌려주는 값은 못 읽은 파일 목록이다. */
+async function loadModels(data,base,progress){
+  const failed=[],jobs=data.buildings.filter(b=>b.mesh).map(b=>({record:b,path:b.mesh.path})).concat(data.scenery.map(m=>({path:m.path})));
+  let done=0;
+  for(const job of jobs){
+    progress(++done,jobs.length);
+    try{
+      const g=await loadGLB(new URL(job.path,base).href),b=job.record;
+      if(b){                                   // 모델을 만든 높이와 자료의 높이가 다르면 세로로만 맞춘다
+        const k=b.height/(b.mesh.height||b.height);
+        g.scale.y=k;g.position.y=b.base_y-(b.mesh.base_y??b.base_y)*k;g.userData.buildingId=b.id;
+      }
+      (b?modelGroup:sceneryGroup).add(g);
+    }catch(err){console.warn(err);failed.push(job.path);if(job.record)boxModel([job.record]);}
+  }
+  modelGroup.updateMatrixWorld(true);sceneryGroup.updateMatrixWorld(true);
+  return failed;
 }
 function makeRoads(data){
   let points=[];
@@ -164,13 +175,12 @@ function makeRoads(data){
   const obj=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0x4c6266,side:THREE.DoubleSide}));
   obj.name='OSM_ROADS';scene.add(obj);
 }
-function whichBuilding(triangle){let lo=0,hi=triangleEnds.length-1;while(lo<hi){const mid=(lo+hi)>>1;if(triangle<triangleEnds[mid])hi=mid;else lo=mid+1;}return lo;}
 function pick(evt, allowSky=false){
   const rect=renderer.domElement.getBoundingClientRect();
   pointer.x=((evt.clientX-rect.left)/rect.width)*2-1;
   pointer.y=-((evt.clientY-rect.top)/rect.height)*2+1;
   raycaster.setFromCamera(pointer,camera);
-  const hits=raycaster.intersectObjects(buildingMesh?[buildingMesh,ground]:[ground],false);
+  const hits=raycaster.intersectObjects(buildingMesh?[buildingMesh,ground,sceneryGroup]:[ground],true);
   if(!hits.length){
     if(!allowSky||!pending.length)return null;
     // An empty-sky click becomes a free 3D direction point at the source's depth.
@@ -180,26 +190,18 @@ function pick(evt, allowSky=false){
     if(!raycaster.ray.intersectPlane(aimPlane,target))raycaster.ray.at(40,target);
     return {point:target,normal:new THREE.Vector3(0,1,0),buildingId:null,isBuilding:false,isSky:true};
   }
-  const h=hits[0];
-  const isBuilding=h.object===buildingMesh;
-  let normal=new THREE.Vector3(0,1,0);
-  let buildingId=null;
-  if(isBuilding){
-    buildingId=buildingRecords[whichBuilding(h.faceIndex)]?.id;
-    if(h.face?.normal){
-      normal.copy(h.face.normal).transformDirection(h.object.matrixWorld).normalize();
-      // Three.js double-sided faces can report inward normals: point out to the viewer.
-      if(normal.dot(raycaster.ray.direction)>0)normal.negate();
-      if(Math.abs(normal.y)>.75)normal.set(0,1,0);
-      else {normal.y=0;normal.normalize();}
-    }
-  }
-  return {point:h.point.clone(),normal,buildingId,isBuilding,isSky:false};
+  const h=hits[0],face=h.object===buildingMesh?pickFaces[h.faceIndex]:null;
+  if(!face)return {point:h.point.clone(),normal:new THREE.Vector3(0,1,0),buildingId:null,isBuilding:false,isSky:false};
+  const w=face.wall,normal=w?new THREE.Vector3(w.normal[0],0,w.normal[1]):new THREE.Vector3(0,1,0);
+  // 옥상 난간 너머로 벽의 안쪽을 누른 경우
+  if(normal.dot(raycaster.ray.direction)>0)return {point:h.point.clone(),normal,buildingId:face.record.id,isBuilding:false,isInner:true,isSky:false};
+  return {point:h.point.clone(),normal,buildingId:face.record.id,isBuilding:true,isSky:false};
 }
 function makeCylinder(a,b,r,color,opacity=1){const d=new THREE.Vector3().subVectors(b,a),len=d.length();
   if(len<0.001)return null;
+  // 톤매핑을 거치면 밝은 색이 모두 흰색이 된다. 관은 고른 색 그대로 그린다.
   const geometry=new THREE.CylinderGeometry(r,r,len,8,1,false);
-  const material=opacity>=1?new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:3,roughness:.3}):new THREE.MeshBasicMaterial({color,transparent:true,opacity,depthWrite:false,blending:THREE.AdditiveBlending});
+  const material=opacity>=1?new THREE.MeshBasicMaterial({color,toneMapped:false}):new THREE.MeshBasicMaterial({color,toneMapped:false,transparent:true,opacity,depthWrite:false,blending:THREE.AdditiveBlending});
   const mesh=new THREE.Mesh(geometry,material);
   mesh.position.copy(a).add(b).multiplyScalar(.5);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());
@@ -237,7 +239,7 @@ function addIndirectWash(parent,a,b,normal,target,color,intensity){
     geo.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,1,1,0,1],2));
     geo.setIndex([0,1,2,0,2,3]);geo.computeVertexNormals();
     const mat=new THREE.ShaderMaterial({
-      uniforms:{uColor:{value:color},uStrength:{value:(.23+intensity*.012)*gain}},
+      uniforms:{uColor:{value:color.clone().convertLinearToSRGB()},uStrength:{value:(.23+intensity*.012)*gain}},
       vertexShader:`varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
       fragmentShader:`varying vec2 vUv; uniform vec3 uColor; uniform float uStrength;void main(){float fade=pow(1.0-vUv.y,1.9);float xedge=smoothstep(0.0,0.025,vUv.x)*(1.0-smoothstep(0.975,1.0,vUv.x));gl_FragColor=vec4(uColor,uStrength*fade*xedge);}`,
       transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide
@@ -255,7 +257,7 @@ function addIndirectWash(parent,a,b,normal,target,color,intensity){
 }
 function createVisual(entry){
   const parent=new THREE.Group();parent.userData.entryId=entry.id;
-  const c=new THREE.Color(entry.color||'#64dfff');
+  const c=new THREE.Color(entry.color||TONES['3000K']);
   const p=entry.points.map(v3);
   const n=entryNormal(entry);
   const gap=THREE.MathUtils.clamp(entry.offset??.18,.08,.5);
@@ -271,9 +273,9 @@ function createVisual(entry){
   }else if(entry.type==='flood'){
     const src=offsetPoint(p[0],n,gap+.16);
     const elevation=Number.isFinite(entry.elevation)?entry.elevation:40;
-    const dir=v3(floodDirection(array3(src),array3(p[1]),array3(n),elevation));
+    const dir=v3(floodDirection(entry.front,entry.pan,elevation));
     const dst=src.clone().addScaledVector(dir,34);
-    const fixture=new THREE.Mesh(new THREE.SphereGeometry(.5,12,10),new THREE.MeshStandardMaterial({color:0x242f37,emissive:c,emissiveIntensity:2}));
+    const fixture=new THREE.Mesh(new THREE.SphereGeometry(.5,12,10),new THREE.MeshBasicMaterial({color:c,toneMapped:false}));
     fixture.position.copy(src);parent.add(fixture);
     addSpot(parent,src,dst,c,entry.intensity,entry.angle||45);
     labelAt=src;
@@ -290,86 +292,185 @@ function disposeEntry(e){if(!e.visual)return;lightGroup.remove(e.visual.group);d
 function rebuildEntries(){
   for(const e of installed)disposeEntry(e);
   scene.userData.spotCount=0;scene.userData.localCount=0;
-  for(const e of installed)e.visual=createVisual(e);
+  for(const e of installed){e.visual=createVisual(e);e.warning=checkEntry(e).warning||'';}
   refreshList();
 }
 function refreshList(){
-  let lin=0,ind=0,fl=0;
+  const sum={line:[0,0],indirect:[0,0],flood:[0,0]};
   const list=$('installList');list.replaceChildren();
-  for(const e of installed){if(e.type==='line')lin+=e.length||0;else if(e.type==='indirect')ind+=e.length||0;else fl++;
+  for(const e of installed){
+    sum[e.type][0]++;sum[e.type][1]+=e.length||0;
     const btn=document.createElement('button');btn.type='button';btn.className='entry'+(selectedId===e.id?' selected':'');
-    const names={line:'라인조명',indirect:'간접조명',flood:'투광기'};
-    btn.textContent=`${names[e.type]} #${e.id} · ${e.length!=null?e.length.toFixed(2)+' m':'1대'}`;
+    const dot=document.createElement('i');dot.className='tone';dot.style.background=e.color;
+    const text=document.createElement('span');
+    text.textContent=`${KIND_NAMES[e.type]} #${e.id} · ${e.length!=null?e.length.toFixed(2)+' m':'1대'}${e.warning?' ⚠':''}`;
+    if(e.warning)btn.title=e.warning;
+    btn.append(dot,text);
     btn.onclick=()=>{
-      selectedId=e.id;refreshList();
-      $('color').value=e.color;$('intensity').value=String(e.intensity);
-      $('angle').value=String(e.angle);$('elevation').value=String(e.elevation??40);
-      $('surfaceOffset').value=String(Math.round((e.offset??.18)*100));
-      $('intensityVal').textContent=String(e.intensity);
-      $('angleVal').textContent=String(e.angle)+'°';
-      $('elevationVal').textContent=String(e.elevation??40)+'°';
-      $('surfaceOffsetVal').textContent=String(Math.round((e.offset??.18)*100))+' cm';
-      setStatus('선택한 조명의 색상·밝기·돌출을 변경할 수 있습니다. 투광기는 상향각·조사각도 바로 바뀝니다.');
+      selectedId=selectedId===e.id?null:e.id;refreshList();
+      if(selectedId)setStatus(e.warning||'아래 “선택한 조명의 설정”에서 색 · 위치 · 길이를 고칠 수 있습니다.');else guidance();
     };
     list.appendChild(btn);
   }
   if(!installed.length){const t=document.createElement('span');t.className='muted smaller';t.textContent='아직 설치한 조명이 없습니다.';list.appendChild(t);}
-  $('lineTotal').textContent=lin.toFixed(2)+' m';
-  $('indirectTotal').textContent=ind.toFixed(2)+' m';
-  $('floodCount').textContent=fl+' 대';
+  $('lineTotal').textContent=sum.line[1].toFixed(2)+' m';$('lineCount').textContent=sum.line[0]+'개';
+  $('indirectTotal').textContent=sum.indirect[1].toFixed(2)+' m';$('indirectCount').textContent=sum.indirect[0]+'개';
+  $('floodCount').textContent=sum.flood[0]+'대';
   $('itemCount').textContent=String(installed.length);
+  refreshSelected();
+}
+const isRoof=e=>Math.abs(e.normal[1])>.75;
+/** 고칠 때 쓰는 위치 값. 벽은 벽의 왼쪽 끝에서 잰 거리와 바닥에서 잰 높이, 지붕과 건물을 못 찾은 조명은 동 · 북 좌표. */
+function positionOf(e){
+  const p=e.points[0],record=recordOf(e.buildingId),w=record&&!isRoof(e)?nearestWall(record,p,e.normal):null;
+  if(!w)return {u:p[0],v:-p[2],along:[1,0,0],up:[0,0,-1],names:['동쪽 (m)','북쪽 (m)']};
+  const along=[(w.b[0]-w.a[0])/w.length,0,(w.b[1]-w.a[1])/w.length];
+  return {u:(p[0]-w.a[0])*along[0]+(p[2]-w.a[1])*along[2],v:p[1]-w.y0,along,up:[0,1,0],names:['벽 왼쪽 끝에서 (m)','벽 아래에서 (m)']};
+}
+function refreshSelected(){
+  const e=installed.find(i=>i.id===selectedId);
+  $('selected').hidden=!e;if(!e)return;
+  $('selTitle').textContent=`${KIND_NAMES[e.type]} #${e.id}`;
+  for(const b of document.querySelectorAll('[data-sel-color]'))b.classList.toggle('active',b.dataset.selColor===e.colorMode);
+  $('selColorRow').hidden=e.colorMode!=='rgb';$('selColor').value=e.color;
+  $('selIntensity').value=String(e.intensity);$('selIntensityVal').textContent=String(e.intensity);
+  const cm=Math.round(e.offset*100);$('selOffset').value=String(cm);$('selOffsetVal').textContent=cm+' cm';
+  const at=positionOf(e);
+  $('selUName').textContent=at.names[0];$('selVName').textContent=at.names[1];
+  $('selU').value=at.u.toFixed(2);$('selV').value=at.v.toFixed(2);
+  for(const n of document.querySelectorAll('[data-only]'))n.hidden=(n.dataset.only==='flood')!==(e.type==='flood');
+  if(e.type==='flood'){
+    $('selElevation').value=String(e.elevation);$('selElevationVal').textContent=Math.round(e.elevation)+'°';
+    $('selAngle').value=String(e.angle);$('selAngleVal').textContent=Math.round(e.angle)+'°';
+    $('selPan').value=String(e.pan);$('selPanVal').textContent=Math.round(e.pan)+'°';
+  }else $('selLength').value=e.length.toFixed(2);
+}
+function showBuilding(id){
+  const b=recordOf(id);if(!b)return;
+  const more=[];
+  if(b.floors)more.push(`${b.floors}층`);
+  if(Math.abs(b.base_y)>.005)more.push(`바닥 높이 ${b.base_y.toFixed(2)} m`);
+  $('buildingInfo').hidden=false;
+  $('buildingName').textContent=(b.name||`건물 ${b.id}`)+(more.length?' · '+more.join(' · '):'');
+  $('buildingHeight').textContent=`높이 ${b.height.toFixed(1)} m · ${heightLabel(b.height_source)}`;
+}
+
+/** 조명이 건물을 뚫는지, 붙을 면이 있는지 본다. error 가 있으면 설치하지 않는다. */
+function checkEntry(e){
+  const record=recordOf(e.buildingId),n=entryNormal(e),roof=isRoof(e),own=roof?record:null;
+  const gap=e.offset+(e.type==='flood'?.16:0),p=e.points.slice(0,2).map(q=>surfacePoint(q,array3(n),gap));
+  const nameOf=b=>b===record?'이 건물':b.name?`옆 건물 ‘${b.name}’`:'겹친 옆 건물';
+  if(e.type==='flood'){
+    const hit=pointInside(buildingRecords,p[0],own);
+    if(hit){const m=`투광기가 ${nameOf(hit)}을 뚫고 들어갑니다. 다른 자리를 눌러 주세요.`;return {error:m,warning:m};}
+    return {};
+  }
+  const cut=penetration(buildingRecords,p[0],p[1],own);
+  if(cut.length>TOLERANCE){
+    const m=`건물을 뚫는 자리입니다. ${cut.total.toFixed(2)} m 가운데 ${cut.length.toFixed(2)} m 가 ${nameOf(cut.building)} 속을 지납니다. 튀어나온 부분 앞에서 끊어 설치해 주세요.`;
+    return {error:m,warning:m};
+  }
+  if(!record)return {warning:'이 조명이 붙은 건물을 지금 자료에서 찾지 못했습니다.'};
+  const loose=roof?outsideRoof(record,e.points[0],e.points[1]):unsupportedOnWall(record,e.points[0],e.points[1],array3(n));
+  if(loose<=TOLERANCE)return {loose:0};
+  const m=`${loose.toFixed(2)} m 는 뒤에 ${roof?'지붕':'벽'}이 없습니다.`;
+  return roof?{error:`지붕 밖으로 나갑니다. ${m}`,warning:m,loose}:{warning:m,loose};
 }
 function guidance(){
-  const txt={line:['건물에서 라인조명 시작점을 클릭하세요.','같은 외벽의 끝점을 클릭하세요. 수직·수평은 자동 정렬됩니다.'],indirect:['건물에서 간접조명 시작점을 클릭하세요.','같은 건물에서 끝점을 클릭하세요.','간접조명이 퍼질 방향을 클릭하세요. 벽면·지면·하늘 모두 가능합니다.'],flood:['건물에서 투광기 설치점을 클릭하세요.','수평 방향을 클릭하세요. 하늘을 클릭해도 되며 상향각은 슬라이더로 조절합니다.']};
+  const txt={line:['건물에서 라인조명 시작점을 클릭하세요.','같은 외벽의 끝점을 클릭하세요. 수직·수평은 자동 정렬됩니다.'],indirect:['건물에서 간접조명 시작점을 클릭하세요.','같은 건물에서 끝점을 클릭하세요.','간접조명이 퍼질 방향을 클릭하세요. 벽면·지면·하늘 모두 가능합니다.'],flood:['건물에서 투광기 설치점을 클릭하세요. 한 번 누르면 설치됩니다.']};
   setStatus(txt[mode][pending.length]||WELCOME);
-  const descriptions={line:'건물의 두 지점을 클릭해 길이를 측정합니다.',indirect:'두 지점으로 바를 설치하고 세 번째 클릭으로 방향을 지정합니다.',flood:'설치점을 클릭하고 두 번째 클릭으로 조사 방향을 지정합니다.'};
+  const descriptions={line:'건물의 두 지점을 클릭해 길이를 측정합니다.',indirect:'두 지점으로 바를 설치하고 세 번째 클릭으로 방향을 지정합니다.',flood:'한 번 클릭해 설치합니다. 각도와 방향은 설치 목록에서 골라 고칩니다.'};
   $('guide').textContent=descriptions[mode];
 }
 function clearPending(){pending=[];resetGroup(markerGroup);guidance();}
 function handleSelection(hit){
   if(!dataLoaded){setStatus('도시 데이터가 아직 준비되지 않았습니다.');return;}
-  const required=mode==='indirect'?3:2;
-  const placingStrip=mode==='line'||mode==='indirect';
-  const chooseBuilding=placingStrip?pending.length<2:pending.length===0;
-  if(chooseBuilding&&!hit.isBuilding){setStatus('설치 위치는 건물 벽면이나 지붕에서 선택해 주세요.');return;}
+  const required={line:2,indirect:3,flood:1}[mode];
+  const placingStrip=mode!=='flood';
+  if(hit.buildingId!=null&&pending.length<2)showBuilding(hit.buildingId);
+  if(pending.length<2&&!hit.isBuilding){setStatus(hit.isInner?'옥상 난간의 안쪽입니다. 벽의 바깥 면이나 지붕을 눌러 주세요.':'설치 위치는 건물 벽면이나 지붕에서 선택해 주세요.');return;}
   if(placingStrip&&pending.length===1){
-    if(String(hit.buildingId)!==String(pending[0].buildingId)){
+    const start=pending[0],normal=start.normal,from=array3(start.point),n=normal3(normal);
+    if(String(hit.buildingId)!==String(start.buildingId)){
       setStatus('시작점과 끝점은 같은 건물에 지정해 주세요.');return;
     }
-    const normal=pending[0].normal;
     // Reject other faces and parallel facade planes; cross-corner lines would cut through a building.
-    if(normal.dot(hit.normal)<.94 || Math.abs(hit.point.clone().sub(pending[0].point).dot(normal))>.4){
+    if(normal.dot(hit.normal)<.94 || Math.abs(hit.point.clone().sub(start.point).dot(normal))>.4){
       setStatus('라인이 벽 안으로 들어가지 않도록 같은 평면의 외벽(또는 지붕)을 선택해 주세요.');return;
     }
-    hit={...hit,point:v3(snapStripEnd(array3(pending[0].point),array3(hit.point),array3(normal),currentSnap())),normal:normal.clone()};
+    const edge=nearestWall(recordOf(start.buildingId),from);     // 지붕에서는 누른 자리에서 가장 가까운 변에 맞춘다
+    const axis=edge&&[edge.b[0]-edge.a[0],0,edge.b[1]-edge.a[1]];
+    hit={...hit,point:v3(snapStripEnd(from,array3(hit.point),n,currentSnap(),axis)),normal:normal.clone()};
+    const to=array3(hit.point);
+    if(distance(from,to)<.2){setStatus('지점이 너무 가까워요. 다른 위치를 선택해 주세요.');return;}
+    const check=checkEntry({type:mode,points:[from,to],normal:n,offset:currentOffset(),buildingId:start.buildingId});
+    if(check.error){setStatus(check.error);return;}              // 시작점은 남겨 두어 끝점만 다시 고르게 한다
   }
-  pending.push(hit);
-  newMarker(hit.point,hit.normal);
-  if(pending.length<required){guidance();return;}
-  const pts=pending.map(e=>array3(e.point));
+  if(pending.length<required-1){pending.push(hit);newMarker(hit.point,hit.normal);guidance();return;}
+  const all=[...pending,hit],pts=all.map(e=>array3(e.point)),first=all[0],normal=normal3(first.normal);
   const length=mode==='flood'?null:distance(pts[0],pts[1]);
-  if((length!==null&&length<.2)||(mode==='flood'&&distance(pts[0],pts[1])<.5)){
-    setStatus('지점이 너무 가까워요. 다른 위치를 선택해 주세요.');pending.pop();resetGroup(markerGroup);for(const p of pending)newMarker(p.point,p.normal);return;
-  }
-  const entry={id:++counter,type:mode,points:pts,normal:array3(pending[0].normal),offset:currentOffset(),elevation:currentElevation(),snap:currentSnap(),color:currentColor(),intensity:currentIntensity(),angle:currentAngle(),length,buildingId:pending[0].buildingId};
-  installed.push(entry);selectedId=entry.id;
+  const entry={id:counter+1,type:mode,points:pts,normal,offset:currentOffset(),snap:currentSnap(),colorMode:toneMode,color:currentColor(),
+    intensity:currentIntensity(),elevation:currentElevation(),angle:currentAngle(),pan:0,front:frontOf(recordOf(first.buildingId),pts[0],normal),length,buildingId:first.buildingId};
+  const check=checkEntry(entry);
+  if(check.error){setStatus(check.error);return;}
+  counter++;installed.push(entry);selectedId=null;                // 설치한 조명을 고르지 않는다: 위의 설정은 다음 조명의 것이다
   clearPending();rebuildEntries();
-  setStatus(mode==='flood'?`투광기 설치 완료 · 상향각 ${entry.elevation}°`:`${mode==='line'?'라인조명':'간접조명'} 설치 완료 · 모델 기준 ${length.toFixed(2)} m`);
+  const note=entry.warning?` · ⚠ ${entry.warning}`:'';
+  setStatus((mode==='flood'?`투광기 설치 완료 · 상향각 ${entry.elevation}° · 방향은 목록에서 골라 고칩니다`:`${KIND_NAMES[mode]} 설치 완료 · 모델 기준 ${length.toFixed(2)} m`)+note);
 }
 function safeEntry(candidate){
   if(!candidate || !['line','indirect','flood'].includes(candidate.type))return null;
-  const count=candidate.type==='indirect'?3:2;
-  if(!Array.isArray(candidate.points)||candidate.points.length!==count)return null;
+  const flood=candidate.type==='flood',counts={line:[2],indirect:[3],flood:[1,2]}[candidate.type];   // version 2 의 투광기는 점이 둘이다
+  if(!Array.isArray(candidate.points)||!counts.includes(candidate.points.length))return null;
   if(!candidate.points.every(p=>Array.isArray(p)&&p.length===3&&p.every(v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<50000)))return null;
-  const length=candidate.type==='flood'?null:v3(candidate.points[0]).distanceTo(v3(candidate.points[1]));
-  return {id:++counter,type:candidate.type,points:candidate.points,
-    normal:Array.isArray(candidate.normal)&&candidate.normal.length===3&&candidate.normal.every(Number.isFinite)?candidate.normal:null,
-    offset:THREE.MathUtils.clamp(Number(candidate.offset)||.18,.08,.5),
-    elevation:THREE.MathUtils.clamp(Number.isFinite(candidate.elevation)?candidate.elevation:40,-25,88),
-    snap:!!candidate.snap,
-    color:/^#[a-f0-9]{6}$/i.test(candidate.color)?candidate.color:'#64dfff',
-    intensity:Math.max(1,Math.min(10,Number(candidate.intensity)||7)),
-    angle:Math.max(15,Math.min(100,Number(candidate.angle)||45)),length,buildingId:candidate.buildingId||null};
+  const vec=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)&&Math.hypot(...v)>.1;
+  const number=(v,lo,hi,other)=>THREE.MathUtils.clamp(Number.isFinite(v)?v:other,lo,hi);
+  const record=recordOf(candidate.buildingId),points=candidate.points.map(p=>p.slice());
+  const normal=vec(candidate.normal)?candidate.normal.slice():inferNormal(record,points[0]);
+  const offset=THREE.MathUtils.clamp(Number(candidate.offset)||.18,.08,.5);
+  const colorMode=TONE_NAMES[candidate.colorMode]?candidate.colorMode:'rgb';                        // 예전 파일의 색은 그대로 둔다
+  const entry={id:++counter,type:candidate.type,points,normal,offset,snap:!!candidate.snap,colorMode,
+    color:TONES[colorMode]||(/^#[a-f0-9]{6}$/i.test(candidate.color)?candidate.color:'#64dfff'),
+    intensity:Math.max(1,Math.min(10,Number(candidate.intensity)||7)),elevation:number(candidate.elevation,-25,88,40),
+    angle:Math.max(15,Math.min(100,Number(candidate.angle)||45)),pan:number(candidate.pan,-180,180,0),
+    front:vec(candidate.front)?candidate.front.slice():frontOf(record,points[0],normal),length:null,buildingId:candidate.buildingId??null};
+  if(flood&&points.length===2){
+    entry.pan=Number(panToward(entry.front,surfacePoint(points[0],normal,offset+.16),points[1]).toFixed(4));
+    points.pop();
+  }
+  const moved=reattach(entry,candidate.anchors);
+  if(!flood)entry.length=distance(points[0],points[1]);
+  return {entry,moved};
+}
+/** 저장한 (건물, 벽, 벽 위 좌표) 로 다시 붙인다. 건물 모델이 그대로면 좌표를 건드리지 않는다. 돌려주는 값은 옮긴 거리 (m). */
+function reattach(entry,anchors){
+  const record=recordOf(entry.buildingId);
+  if(!record||!Array.isArray(anchors))return 0;
+  const fixed=entry.type==='flood'?1:2,to=[];
+  for(let i=0;i<fixed;i++){
+    const a=anchors[i],ok=a&&[a.u,a.wall_length,a.on==='roof'?a.d:a.v].every(Number.isFinite);
+    const p=ok?anchorToWorld(record,a):null;if(!p)return 0;
+    to.push(p);
+  }
+  const far=Math.max(...to.map((p,i)=>distance(p,entry.points[i])));
+  if(far<=.002)return 0;
+  const shift=[0,1,2].map(k=>to.reduce((s,p,i)=>s+p[k]-entry.points[i][k],0)/fixed);
+  to.forEach((p,i)=>{entry.points[i]=array3(v3(p));});
+  if(entry.type==='indirect')entry.points[2]=array3(v3(entry.points[2].map((v,k)=>v+shift[k])));
+  if(!isRoof(entry)){
+    const w=record.walls.find(e=>e.id===anchors[0].wall_id);
+    entry.normal=[w.normal[0],0,w.normal[1]];
+    entry.front=entry.normal.slice();
+  }
+  return far;
+}
+function planJSON(){
+  return {version:3,project:'HANA LIGHT SIMULATOR',site:{id:site?.id||null,name:site?.name||null},dataSource:window.__hanaDataSource||'unknown',
+    savedAt:new Date().toISOString(),measurements:'3D model approximation; verify on site',
+    entries:installed.map(({visual,warning,...e})=>{
+      const record=recordOf(e.buildingId);
+      return {...e,anchors:record?e.points.slice(0,e.type==='flood'?1:2).map(p=>anchorOf(record,p,e.normal)):null};
+    })};
 }
 for(const btn of document.querySelectorAll('[data-tool]'))btn.onclick=()=>{
   mode=btn.dataset.tool;
@@ -377,21 +478,50 @@ for(const btn of document.querySelectorAll('[data-tool]'))btn.onclick=()=>{
   for(const el of document.querySelectorAll('[data-tool]'))el.classList.toggle('active',el===btn);
   clearPending();
 };
-function updateSelected(prop,value,requiredType=null){
-  const e=installed.find(item=>item.id===selectedId);
-  if(!e || (requiredType && e.type!==requiredType))return;
-  e[prop]=value;rebuildEntries();
+// ---- 다음 설치의 설정 ----
+function setTone(mode){
+  toneMode=mode;$('colorRow').hidden=mode!=='rgb';
+  for(const b of document.querySelectorAll('[data-color]'))b.classList.toggle('active',b.dataset.color===mode);
 }
-$('color').oninput=()=>updateSelected('color',currentColor());
-$('intensity').oninput=()=>{$('intensityVal').textContent=$('intensity').value;updateSelected('intensity',currentIntensity());};
-$('angle').oninput=()=>{$('angleVal').textContent=$('angle').value+'°';updateSelected('angle',currentAngle(),'flood');};
-$('elevation').oninput=()=>{$('elevationVal').textContent=$('elevation').value+'°';updateSelected('elevation',currentElevation(),'flood');};
-$('surfaceOffset').oninput=()=>{$('surfaceOffsetVal').textContent=$('surfaceOffset').value+' cm';updateSelected('offset',currentOffset());};
+for(const b of document.querySelectorAll('[data-color]'))b.onclick=()=>setTone(b.dataset.color);
+for(const [id,unit] of [['intensity',''],['angle','°'],['elevation','°'],['surfaceOffset',' cm']])$(id).oninput=()=>{$(id+'Val').textContent=$(id).value+unit;};
+// ---- 선택한 조명의 설정 ----
+/** 고친 뒤 검사에 걸리면 되돌린다 */
+function editSelected(change){
+  const e=installed.find(item=>item.id===selectedId);if(!e)return;
+  const before={...e,points:e.points.map(p=>p.slice())},was=checkEntry(e);
+  change(e);
+  const now=checkEntry(e),error=now.error&&!was.error?now.error
+    :(now.loose||0)>(was.loose||0)+TOLERANCE?`벽을 벗어납니다. ${now.warning}`:e.type==='flood'&&!isRoof(e)&&offWall(e)?'벽을 벗어납니다.':'';
+  if(error){Object.assign(e,before);refreshSelected();setStatus('고치지 않았습니다. '+error);return;}
+  rebuildEntries();setStatus(e.warning?`⚠ ${e.warning}`:`${KIND_NAMES[e.type]} #${e.id} 을 고쳤습니다.`+(e.length!=null?` 길이 ${e.length.toFixed(2)} m`:''));
+}
+function offWall(e){
+  const record=recordOf(e.buildingId);if(!record)return false;
+  const p=e.points[0],w=nearestWall(record,p,e.normal),a=w&&anchorOf(record,p,e.normal);
+  return !w||a.u<-.02||a.u>w.length+.02||a.v<-.02||a.v>w.y1-w.y0+.02;
+}
+for(const b of document.querySelectorAll('[data-sel-color]'))b.onclick=()=>editSelected(e=>{e.colorMode=b.dataset.selColor;e.color=TONES[e.colorMode]||e.color;});
+$('selColor').oninput=()=>editSelected(e=>{if(e.colorMode==='rgb')e.color=$('selColor').value;});
+for(const [id,key,k] of [['selIntensity','intensity',1],['selAngle','angle',1],['selElevation','elevation',1],['selPan','pan',1],['selOffset','offset',.01]])
+  $(id).oninput=()=>editSelected(e=>{e[key]=Number((Number($(id).value)*k).toFixed(4));});
+function moveSelected(id,key,axis){
+  const value=parseFloat($(id).value);
+  if(!Number.isFinite(value)){refreshSelected();return;}
+  editSelected(e=>{const at=positionOf(e),d=value-at[key];e.points=e.points.map(p=>array3(v3(p.map((c,i)=>c+at[axis][i]*d))));});
+}
+$('selU').onchange=()=>moveSelected('selU','u','along');
+$('selV').onchange=()=>moveSelected('selV','v','up');
+$('selLength').onchange=()=>{
+  const value=parseFloat($('selLength').value);
+  if(!(value>=.2)){refreshSelected();setStatus('길이는 0.20 m 이상이어야 합니다.');return;}
+  editSelected(e=>{const [a,b]=e.points,k=value/distance(a,b);e.points[1]=array3(v3(a.map((c,i)=>c+(b[i]-c)*k)));e.length=distance(a,e.points[1]);});
+};
 $('btnUndo').onclick=()=>{if(pending.length){pending.pop();resetGroup(markerGroup);for(const p of pending)newMarker(p.point,p.normal);guidance();return;}const e=installed.pop();if(!e){setStatus('되돌릴 내용이 없어요.');return;}disposeEntry(e);selectedId=null;rebuildEntries();setStatus('마지막 설치를 취소했습니다.');};
 $('btnDelete').onclick=()=>{const i=installed.findIndex(e=>e.id===selectedId);if(i<0){setStatus('삭제할 조명을 설치 목록에서 선택해 주세요.');return;}const [e]=installed.splice(i,1);disposeEntry(e);selectedId=null;rebuildEntries();setStatus('선택한 조명을 삭제했습니다.');};
 $('btnClear').onclick=()=>{if(!installed.length&&!pending.length)return;if(!confirm('설치한 조명을 모두 삭제할까요?'))return;for(const e of installed)disposeEntry(e);installed=[];selectedId=null;clearPending();rebuildEntries();};
 $('btnExport').onclick=()=>{
-  const payload={version:2,project:'HANA LIGHT SIMULATOR',dataSource:window.__hanaDataSource||'unknown',savedAt:new Date().toISOString(),measurements:'3D model approximation; verify on site',entries:installed.map(({visual,...data})=>data)};
+  const payload=planJSON();
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));a.download='hana-light-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   setStatus('JSON 파일을 기기에 저장했습니다.');
 };
@@ -400,12 +530,18 @@ $('fileImport').onchange=async e=>{const file=e.target.files?.[0];if(!file)retur
   try{const json=JSON.parse(await file.text());if(!Array.isArray(json.entries))throw new Error('entries 형식이 아닙니다.');
     if(json.entries.length>1000)throw new Error('조명은 최대 1,000개까지 불러옵니다.');
     const parsed=json.entries.map(safeEntry);if(parsed.some(x=>!x))throw new Error('일부 조명 데이터의 형식이 잘못되었습니다.');
-    for(const a of installed)disposeEntry(a);installed=parsed;selectedId=null;clearPending();rebuildEntries();setStatus(`${parsed.length}개 조명을 불러왔습니다.`);
+    for(const a of installed)disposeEntry(a);installed=parsed.map(x=>x.entry);selectedId=null;clearPending();rebuildEntries();
+    const moved=parsed.filter(x=>x.moved),warned=installed.filter(x=>x.warning).length,notes=[];
+    if(json.site?.id&&json.site.id!==site.id)notes.push(`다른 건물 자료 (${json.site.name||json.site.id}) 에서 저장한 파일입니다.`);
+    if(moved.length)notes.push(`건물 모델이 바뀌어 ${moved.length}개를 벽에 다시 붙였습니다 (가장 많이 옮긴 거리 ${Math.max(...moved.map(x=>x.moved)).toFixed(2)} m).`);
+    if(warned)notes.push(`⚠ 표시 ${warned}개는 건물을 뚫거나 붙을 면이 없습니다. 목록에서 확인해 주세요.`);
+    setStatus([`${parsed.length}개 조명을 불러왔습니다.`,...notes].join(' '));
   }catch(err){setStatus('불러오기 실패: '+err.message);}finally{e.target.value='';}
 };
 function setNight(value){night=value;scene.background.set(value?0x07121d:0xc9e3f3);scene.fog.color.set(value?0x07121d:0xc9e3f3);ambient.intensity=value?1.4:2.6;sun.intensity=value?0.35:2.3;renderer.toneMappingExposure=value?1.65:1.15;grid.visible=value; $('btnDay').classList.toggle('active',!value);$('btnNight').classList.toggle('active',value);}
 $('btnDay').onclick=()=>setNight(false);$('btnNight').onclick=()=>setNight(true);
-$('btnHome').onclick=()=>{camera.position.set(360,390,530);controls.target.set(0,24,0);controls.update();};
+$('btnHome').onclick=goHome;
+function goHome(){camera.position.set(...home.position);controls.target.set(...home.target);controls.update();}
 window.addEventListener('keydown',e=>{if(e.key==='Escape')clearPending();else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$('btnUndo').click();}});
 let pointerDown=null;
 renderer.domElement.addEventListener('pointerdown',e=>{if(e.button!==0)return;pointerDown={x:e.clientX,y:e.clientY,time:Date.now()};});
@@ -413,7 +549,7 @@ renderer.domElement.addEventListener('pointerup',e=>{
   if(!pointerDown)return;
   const moved=Math.hypot(e.clientX-pointerDown.x,e.clientY-pointerDown.y);
   pointerDown=null;if(moved>7)return;
-  const aimClick=(mode==='indirect'&&pending.length===2)||(mode==='flood'&&pending.length===1);
+  const aimClick=mode==='indirect'&&pending.length===2;
   const hit=pick(e,aimClick);
   if(hit)handleSelection(hit);
 });
@@ -431,18 +567,36 @@ function loop(){requestAnimationFrame(loop);controls.update();
   renderer.render(scene,camera);
 }
 loop();
+/** 주소의 ?site=경로 로 다른 건물 자료를 연다. 같은 서버의 파일만 읽는다. */
+function siteURL(){
+  const url=new URL(new URLSearchParams(location.search).get('site')||'./data/daegu-1km.json',location.href);
+  if(url.origin!==location.origin)throw new Error('건물 자료는 같은 서버에 있는 파일만 열 수 있습니다.');
+  return url;
+}
 async function init(){
+  setNight(true);setTone(toneMode);guidance();
   try{
-    const response=await fetch('./data/daegu-1km.json',{cache:'no-store'});
+    const url=siteURL(),response=await fetch(url,{cache:'no-store'});
     if(!response.ok)throw new Error(`HTTP ${response.status}`);
-    const d=await response.json();
-    if(!d.buildings?.length)throw new Error('건물 데이터가 없습니다.');
-    makeBuildings(d);makeRoads(d);dataLoaded=!!buildingMesh;
-    window.__hanaDataSource=d.meta?.source||'unknown';
-    const real=d.meta?.is_real_osm===true;
-    banner(real?`대구역 중심 1km × 1km · OSM 실제 건물 ${buildingRecords.length.toLocaleString()}동 · 지형은 평면(높이는 일부 추정)`:`가상 건물 데모 ${buildingRecords.length}동 · 실제 대구 데이터가 아닙니다. 먼저 OSM 수집 스크립트를 실행하세요.`,real?'':'demo');
-    setStatus(real?'실제 건물 데이터 로딩 완료. 시작점을 클릭하세요.':'데모가 표시 중입니다. 실제 대구 데이터를 수집하면 자동으로 교체됩니다.');
-  }catch(err){banner('도시 데이터 로딩 실패: '+err.message+' · scripts/fetch_daegu_osm.py 실행 필요','error');setStatus('데이터 파일을 확인해 주세요.');console.error(err);}
-  setNight(true);guidance();
+    site=readSite(await response.json());
+    if(!site.old){
+      ground.position.y=site.ground_y;grid.position.y=site.ground_y+.04;
+      const b=site.buildings.map(e=>e.bounds),x0=Math.min(...b.map(e=>e[0])),z0=Math.min(...b.map(e=>e[1])),x1=Math.max(...b.map(e=>e[2])),z1=Math.max(...b.map(e=>e[3]));
+      const cx=(x0+x1)/2,cz=(z0+z1)/2,r=Math.max(40,Math.hypot(x1-x0,z1-z0)/2),y=site.buildings.reduce((s,e)=>s+e.base_y+e.height/2,0)/site.buildings.length;
+      home={position:[cx+r*.75,y+r*.8,cz+r*1.15],target:[cx,y,cz]};goHome();
+      $('btnHome').textContent='처음 위치로';
+    }
+    makeBuildings(site);makeRoads(site);
+    window.__hanaDataSource=site.source;
+    if(site.attribution)$('attribution').textContent=site.attribution;
+    const failed=await loadModels(site,url,(i,n)=>banner(`건물 모델을 불러오는 중… ${i}/${n}`));
+    dataLoaded=true;
+    const notes=[site.name,`${site.label} ${site.buildings.length.toLocaleString()}동`,heightSummary(site),site.terrain_note];
+    if(!site.real)notes.push(site.old?'실제 대구 데이터가 아닙니다. 먼저 OSM 수집 스크립트를 실행하세요':'실제 건물이 아닙니다');
+    if(site.internal)notes.push('내부 전용');
+    if(failed.length)notes.push(`모델 ${failed.length}개를 읽지 못해 벽 면으로 대신 그림`);
+    banner(notes.filter(Boolean).join(' · '),failed.length?'error':site.real?'':'demo');
+    guidance();
+  }catch(err){banner('도시 데이터 로딩 실패: '+err.message+' · 건물 자료 파일을 확인하세요','error');setStatus('데이터 파일을 확인해 주세요.');console.error(err);}
 }
 init();

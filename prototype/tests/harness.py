@@ -73,6 +73,8 @@ def app(query='', mounts=None, viewport=(1250, 800)):
                     r.abort()
 
             pg.route('**/*', route)
+            # CPU 로 그리므로 쉬지 않고 그리면 시험이 느려진다. 그리는 주기만 늦춘다 (클릭 판정은 그리기와 무관하다).
+            pg.add_init_script('window.requestAnimationFrame=(f)=>setTimeout(()=>f(performance.now()),200)')
             pg.on('console', lambda m: log['console'].append((m.type, m.text[:300])) if m.type in ('error', 'warning') else None)
             pg.on('pageerror', lambda e: log['errors'].append(str(e)[:300]))
             pg.on('dialog', lambda d: d.accept())
@@ -205,14 +207,14 @@ def delta_e(a, b):
     return math.dist(lab(a), lab(b))
 
 
-def tube_pixel(pg, q):
-    """점 q 를 지나는 세로 29화소에서 가장 밝은 화소."""
+def tube_pixel(pg, q, key=sum):
+    """점 q 를 지나는 세로 29화소에서 key 가 가장 큰 (보통 가장 밝은) 화소."""
     px = pg.evaluate("""q=>{const c=__t,v=c.px(q),gl=c.renderer.getContext();c.renderer.render(c.scene,c.camera);
       const r=c.renderer.domElement.getBoundingClientRect(),o=[];
       for(let d=-14;d<=14;d++){const u=new Uint8Array(4);gl.readPixels(Math.round((v[0]-r.left)*gl.drawingBufferWidth/r.width),
         Math.round(gl.drawingBufferHeight-(v[1]-r.top)*gl.drawingBufferHeight/r.height)+d,1,1,gl.RGBA,gl.UNSIGNED_BYTE,u);o.push([...u].slice(0,3));}
       return o;}""", q)
-    return max(px, key=sum)
+    return max(px, key=key)
 
 
 # ---- 결과 표 --------------------------------------------------------------------------------------

@@ -8,13 +8,16 @@ const mag=v=>Math.hypot(...v);
 export function unit(v, fallback=[0,0,1]){
   const n=mag(v);return n>1e-6?mul(v,1/n):fallback.slice();
 }
-export function snapStripEnd(start,end,normal,snap=true){
+/** axis = 지붕에서 맞출 변의 방향 [x,0,z]. 없으면 동서 방향으로 본다. */
+export function snapStripEnd(start,end,normal,snap=true,axis=null){
   const n=unit(normal);
   const d=sub(end,start);
   if(Math.abs(n[1])>0.75){
-    // Flat roof: stay on the roof plane, optionally align with X or Z axis.
+    // 평지붕: 지붕 면에 머물고, 가까운 변과 나란한 쪽 · 직각인 쪽 가운데 더 길게 누른 쪽에 맞춘다.
+    const e=unit(axis?[axis[0],0,axis[2]]:[1,0,0],[1,0,0]),f=[-e[2],0,e[0]];
+    const along=dot(d,e),across=dot(d,f);
     const result= snap
-      ? (Math.abs(d[0])>=Math.abs(d[2])?[start[0]+d[0],start[1],start[2]]:[start[0],start[1],start[2]+d[2]])
+      ? add(start,Math.abs(along)>=Math.abs(across)?mul(e,along):mul(f,across))
       : [end[0],start[1],end[2]];
     return result;
   }
@@ -39,12 +42,19 @@ export function washDirection(start,end,aim,normal){
   }
   return unit(v);
 }
-export function floodDirection(source,aim,normal,elevationDegrees){
-  let h=[aim[0]-source[0],0,aim[2]-source[2]];
-  if(mag(h)<.5)h=[normal[0],0,normal[2]];
-  const forward=unit(h,[0,0,1]);
+/** front = 투광기 정면 (수평), pan = 정면에서 오른쪽으로 돌린 각도 (밖을 보고 섰을 때), elevation = 상향각 */
+export function floodDirection(front,pan,elevationDegrees){
+  const f=unit([front[0],0,front[2]],[0,0,1]),r=[-f[2],0,f[0]];
+  const p=(Number(pan)||0)*Math.PI/180;
+  const h=add(mul(f,Math.cos(p)),mul(r,Math.sin(p)));
   const angle=Math.max(-25,Math.min(88,Number(elevationDegrees)||0))*Math.PI/180;
-  return [forward[0]*Math.cos(angle),Math.sin(angle),forward[2]*Math.cos(angle)];
+  return [h[0]*Math.cos(angle),Math.sin(angle),h[2]*Math.cos(angle)];
+}
+/** 예전 저장 파일 (version 2) 의 둘째 점 → pan. 너무 가까우면 정면으로 본다. */
+export function panToward(front,source,aim){
+  const f=unit([front[0],0,front[2]],[0,0,1]),h=[aim[0]-source[0],0,aim[2]-source[2]];
+  if(mag(h)<.5)return 0;
+  return Math.atan2(dot(h,[-f[2],0,f[0]]),dot(h,f))*180/Math.PI;
 }
 export function surfacePoint(point,normal,offsetMeters){
   return add(point,mul(unit(normal),Math.max(0.02,Math.min(1,offsetMeters))));

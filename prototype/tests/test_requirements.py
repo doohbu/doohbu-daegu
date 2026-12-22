@@ -3,6 +3,7 @@
 python tests/test_requirements.py            지금 코드
 SIM_SITE=<다른 site 폴더> python …           다른 판을 같은 잣대로 잰다
 """
+import argparse
 import json
 import math
 import random
@@ -206,7 +207,7 @@ def colours(pg, shot=None):
         color(pg, mode, hex_)
         click(pg, q[0])
         click(pg, q[1])
-        px[mode] = tube_pixel(pg, mid)
+        px[mode] = tube_pixel(pg, mid, (lambda c: c[1] - c[0] - c[2]) if mode == 'rgb' else sum)
         modes.append(installed(pg)[-1].get('colorMode'))
         if shot:
             pg.screenshot(path=shot.replace('.png', f'-{mode}.png'))
@@ -333,27 +334,37 @@ def old_json(pg):
     R.add('A6 version 2 불러오기', ok, f'{len(now)}/3개, 좌표 차 {d * 1000:.2f} mm, 투광 방향 차 {turn:.2f}°, 색 그대로')
 
 
-def main(shots=None):
+PARTS = {                                                     # 서로 기대지 않는 묶음. run_all.py 가 동시에 돌린다
+    '뚫림': [('A1 뚫는 배치 거절', lambda pg, s: penetration(pg))],
+    '벽': [('A2 정상 벽 40개', lambda pg, s: normal_walls(pg, s('02-벽-설치'))), ('A3 지붕 정렬', lambda pg, s: roofs(pg))],
+    '화면': [('A4 색 구분', lambda pg, s: colours(pg, s('03-색'))), ('A5 투광기 한 번 클릭', lambda pg, s: flood(pg, s('04-투광기'))),
+             ('설치 뒤 고치기', lambda pg, s: editing(pg, s('05-고치기'))), ('종류별 개수 · 길이 합계', lambda pg, s: totals(pg)),
+             ('배너 · 높이 출처', lambda pg, s: banner(pg)), ('A6 version 2 불러오기', lambda pg, s: old_json(pg))],
+}
+
+
+def main(part=None, shots=None):
     s = (lambda n: f'{shots}/{n}.png') if shots else (lambda n: None)
     with app() as (pg, log):
-        pg.wait_for_timeout(500)
+        pg.wait_for_timeout(300)
         if shots:
             pg.screenshot(path=s('01-처음'))
-        for key, fn in (('A1 뚫는 배치 거절', lambda: penetration(pg)), ('A2 정상 벽 40개', lambda: normal_walls(pg, s('02-벽-설치'))),
-                        ('A3 지붕 정렬', lambda: roofs(pg)), ('A4 색 구분', lambda: colours(pg, s('03-색'))),
-                        ('A5 투광기 한 번 클릭', lambda: flood(pg, s('04-투광기'))), ('설치 뒤 고치기', lambda: editing(pg, s('05-고치기'))),
-                        ('종류별 개수 · 길이 합계', lambda: totals(pg)), ('배너 · 높이 출처', lambda: banner(pg)),
-                        ('A6 version 2 불러오기', lambda: old_json(pg))):
-            pg.set_default_timeout(4000)
+        pg.set_default_timeout(4000)
+        for key, fn in [x for k, v in PARTS.items() if part in (None, k) for x in v]:
             with R.guard(key):
-                fn()
+                fn(pg, s)
             if key != 'A6 version 2 불러오기':
                 with R.guard('정리'):
                     reset(pg)
-        R.add('A7 콘솔 오류 · 외부 요청 0', not log['errors'] and not [c for c in log['console'] if c[0] == 'error'] and not log['blocked'],
-              f"오류 {log['errors'][:2]}, 콘솔 {log['console'][:2]}, 막은 요청 {log['blocked'][:2]}")
+        bad = [c for c in log['console'] if c[0] == 'error']
+        R.add('A7 콘솔 오류 · 외부 요청 0', not log['errors'] and not bad and not log['blocked'],
+              f"오류 {log['errors'][:2]}, 콘솔 오류 {bad[:2]}, 막은 요청 {log['blocked'][:2]}")
     return R.finish()
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else None))
+    a = argparse.ArgumentParser()
+    a.add_argument('--part', choices=list(PARTS))
+    a.add_argument('--shots', help='화면 그림을 넣을 폴더')
+    o = a.parse_args()
+    sys.exit(main(o.part, o.shots))
