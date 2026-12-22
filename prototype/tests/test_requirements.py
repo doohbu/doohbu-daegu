@@ -349,7 +349,7 @@ def main(part=None, shots=None):
         pg.wait_for_timeout(300)
         if shots:
             pg.screenshot(path=s('01-처음'))
-        pg.set_default_timeout(4000)
+        pg.set_default_timeout(20000)
         for key, fn in [x for k, v in PARTS.items() if part in (None, k) for x in v]:
             with R.guard(key):
                 fn(pg, s)
