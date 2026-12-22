@@ -1,0 +1,101 @@
+{
+  "version": 2,
+  "project": "HANA LIGHT SIMULATOR",
+  "dataSource": "OpenStreetMap Overpass / https://overpass-api.de/api/interpreter",
+  "savedAt": "2026-12-22T13:34:00.497Z",
+  "measurements": "3D model approximation; verify on site",
+  "entries": [
+    {
+      "id": 1,
+      "type": "line",
+      "points": [
+        [
+          102.331,
+          6.2,
+          366.945
+        ],
+        [
+          93.909,
+          6.2,
+          363.747
+        ]
+      ],
+      "normal": [
+        0.355,
+        0,
+        -0.935
+      ],
+      "offset": 0.18,
+      "elevation": 40,
+      "snap": true,
+      "color": "#64dfff",
+      "intensity": 7,
+      "angle": 45,
+      "length": 9.008733984306552,
+      "buildingId": 32895857
+    },
+    {
+      "id": 2,
+      "type": "indirect",
+      "points": [
+        [
+          81.235,
+          6.2,
+          357.939
+        ],
+        [
+          70.492,
+          6.2,
+          353.872
+        ],
+        [
+          75.863,
+          9.92,
+          355.905
+        ]
+      ],
+      "normal": [
+        0.354,
+        0,
+        -0.935
+      ],
+      "offset": 0.18,
+      "elevation": 40,
+      "snap": true,
+      "color": "#64dfff",
+      "intensity": 7,
+      "angle": 45,
+      "length": 11.487059588946162,
+      "buildingId": 32895857
+    },
+    {
+      "id": 3,
+      "type": "flood",
+      "points": [
+        [
+          65.363,
+          6.2,
+          356.291
+        ],
+        [
+          60.72,
+          6.2,
+          367.619
+        ]
+      ],
+      "normal": [
+        -0.925,
+        0,
+        -0.379
+      ],
+      "offset": 0.18,
+      "elevation": 40,
+      "snap": true,
+      "color": "#64dfff",
+      "intensity": 7,
+      "angle": 45,
+      "length": null,
+      "buildingId": 32895857
+    }
+  ]
+}
