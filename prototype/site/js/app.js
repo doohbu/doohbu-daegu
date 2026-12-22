@@ -583,7 +583,7 @@ async function init(){
       ground.position.y=site.ground_y;grid.position.y=site.ground_y+.04;
       const b=site.buildings.map(e=>e.bounds),x0=Math.min(...b.map(e=>e[0])),z0=Math.min(...b.map(e=>e[1])),x1=Math.max(...b.map(e=>e[2])),z1=Math.max(...b.map(e=>e[3]));
       const cx=(x0+x1)/2,cz=(z0+z1)/2,r=Math.max(40,Math.hypot(x1-x0,z1-z0)/2),y=site.buildings.reduce((s,e)=>s+e.base_y+e.height/2,0)/site.buildings.length;
-      home={position:[cx+r*.75,y+r*.8,cz+r*1.15],target:[cx,y,cz]};goHome();
+      home={position:[cx+r*.95,y+r*1.05,cz+r*1.35],target:[cx+r*.2,y-r*.1,cz]};goHome();
       $('btnHome').textContent='처음 위치로';
     }
     makeBuildings(site);makeRoads(site);

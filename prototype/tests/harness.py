@@ -23,7 +23,7 @@ HOOK = """
 ;window.__t={THREE,camera,controls,renderer,scene,records:()=>buildingRecords,inst:()=>installed,
   pend:()=>pending,select:(h)=>handleSelection(h),clear:()=>clearPending(),
   plain:()=>installed.map(({visual,...d})=>d)};
-window.__t.look=(p,t)=>{const c=window.__t;c.controls.enableDamping=false;c.camera.position.set(...p);c.controls.target.set(...t);c.controls.update();c.camera.updateMatrixWorld();};
+window.__t.look=(p,t)=>{const c=window.__t;c.controls.enableDamping=false;c.camera.position.set(...p);c.controls.target.set(...t);c.controls.update();c.camera.updateMatrixWorld();c.scene.updateMatrixWorld();};
 window.__t.px=(q)=>{const c=window.__t,v=new window.__t.THREE.Vector3(...q).project(c.camera),r=c.renderer.domElement.getBoundingClientRect();
   return [r.left+(v.x+1)/2*r.width,r.top+(1-v.y)/2*r.height,v.z];};
 window.__t.vis=(q)=>{const c=window.__t,o=c.camera.position.clone(),d=new window.__t.THREE.Vector3(...q).sub(o),L=d.length();
@@ -50,7 +50,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def app(query='', mounts=None, viewport=(1250, 800)):
+def app(query='', mounts=None, viewport=(1250, 800), frozen=False):
     """(page, log) 를 준다. log = {'console': [...], 'blocked': [...], 'errors': [...]}"""
     handler = type('H', (Quiet,), {'extra': mounts or {}})
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(handler, directory=str(SITE)))
@@ -73,19 +73,29 @@ def app(query='', mounts=None, viewport=(1250, 800)):
                     r.abort()
 
             pg.route('**/*', route)
-            # CPU 로 그리므로 쉬지 않고 그리면 시험이 느려진다. 그리는 주기만 늦춘다 (클릭 판정은 그리기와 무관하다).
-            pg.add_init_script('window.requestAnimationFrame=(f)=>setTimeout(()=>f(performance.now()),200)')
+            # frozen 이면 처음부터 그리지 않는다. CPU 로 그리므로 쉬지 않고 그리면 시험이 느려진다. 그리는 주기만 늦춘다 (클릭 판정은 그리기와 무관하다).
+            pg.add_init_script('window.requestAnimationFrame=(f)=>{window.__frame=f;if(!window.__still)setTimeout(()=>f(performance.now()),200);}')
             pg.on('console', lambda m: log['console'].append((m.type, m.text[:300])) if m.type in ('error', 'warning') else None)
             pg.on('pageerror', lambda e: log['errors'].append(str(e)[:300]))
             pg.on('dialog', lambda d: d.accept())
+            if frozen:
+                pg.add_init_script('window.__still=true')
             pg.goto(base + query)
-            pg.wait_for_function('window.__t&&__t.records().length>0', timeout=60000)
-            pg.wait_for_function("!document.getElementById('datasetBanner').textContent.includes('불러오는 중')", timeout=120000)
+            pg.wait_for_function('window.__t&&__t.records().length>0', timeout=60000, polling=100)
+            pg.wait_for_function("!document.getElementById('datasetBanner').textContent.includes('불러오는 중')", timeout=120000, polling=100)
             yield pg, log
             b.close()
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def picture(pg, path):
+    """멈춘 화면에서 한 장만 그려 저장한다. 그리는 데 걸린 시간 (초) 을 돌려준다."""
+    s = pg.evaluate('''()=>{const t=performance.now();window.__frame(t);const g=__t.renderer.getContext();
+      g.readPixels(0,0,1,1,g.RGBA,g.UNSIGNED_BYTE,new Uint8Array(4));return (performance.now()-t)/1000;}''')
+    pg.screenshot(path=path, timeout=60000)
+    return s
 
 
 # ---- 화면 조작 -------------------------------------------------------------------------------------

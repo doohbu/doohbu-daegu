@@ -22,7 +22,7 @@ def main():
         os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:6])
     jobs = [['test_requirements.py', '--part', p] for p in ('뚫림', '벽', '화면')] + [['test_site.py']]
     if o.site_dir:
-        jobs += [['test_site.py', '--site-dir', o.site_dir, '--part', p] for p in ('모델', '설치')]
+        jobs += [['test_site.py', '--site-dir', o.site_dir, '--part', p] for p in ('모델', '설치', *(['그림'] if o.shots else []))]
     run = []
     for j in jobs:
         out = tempfile.TemporaryFile('w+', encoding='utf-8')
