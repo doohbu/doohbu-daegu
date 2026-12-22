@@ -44,6 +44,7 @@
 | `roof_height` | 바닥에서 지붕 면까지. 없으면 `height` 와 같다 |
 | `floors`, `floors_source` | 층수 |
 | `floor_lines`, `floor_lines_source` | 층 선의 높이 (바닥에서 잰 값) |
+| `floor_h`, `floor_h_source` | 높이 표에서 온 층 간격 (참고용. 화면에는 쓰지 않는다) |
 | `outline`, `outline_source` | 윤곽 `[[x, z], …]` (필수). 도는 방향은 읽을 때 맞춘다. 조명이 건물을 뚫는지는 이 윤곽으로 본다 |
 | `walls` | 벽 목록. 없으면 윤곽의 변마다 하나씩 만든다 (`<건물 id>-w00` …) |
 | `mesh` | `{path, base_y, height}`. `path` 는 site.json 에서 본 상대 경로, 나머지 둘은 **모델 파일 안의** 바닥 높이와 높이다 |
@@ -112,10 +113,11 @@ version 1 · 2 도 열린다. 색은 `rgb` 로 읽어 그대로 둔다. version 
 # 복원 결과 내보내기
 
 ```bash
-python3 scripts/export_apt3d.py --model <모델 폴더> --outlines <윤곽 json> --out <저장소 밖의 폴더> [--heights 실측표.csv]
+python3 scripts/export_apt3d.py --model <모델 폴더> --outlines <윤곽 json> --out <저장소 밖의 폴더> [--heights 높이표.csv [--heights-kind measured]]
 ```
 
 - 모델 폴더에는 `buildings/<동>.glb` · `model.glb` · `scene.json` 이 있다.
-- 실측표의 열은 `dong`, `height_m` 이고, 있으면 `method`, `floor_h_m`, `ground_h_m` 도 읽는다. 표에 있는 동만 '실측' 이 되고 나머지는 '규칙값' 으로 남는다. 층 선은 높이에 맞춰 같은 비율로 옮긴다.
+- 높이 표의 열은 `dong`, `height_m` 이고, 있으면 `method`, `floor_h_m` 도 읽는다. 표에 있는 동만 바뀌고 나머지는 '규칙값' 으로 남는다.
+- 표의 높이는 '추정' 으로 적는다. 검증을 통과한 표일 때만 `--heights-kind measured` 를 붙여 '실측' 으로 적는다. 층 선은 높이에 맞춰 같은 비율로 옮긴다.
 - 거리뷰와 V-World 에서 온 값이 들어 있으면 공개 저장소에 넣지 않는다. 도구도 저장소 안으로는 쓰지 않는다.
 - 저장소 밖의 폴더는 `python3 scripts/serve.py --site-dir <폴더>` 로 연다.

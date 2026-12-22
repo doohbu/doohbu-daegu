@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """apt3d 복원 결과 (동별 GLB · scene.json · 윤곽) → 시뮬레이터 건물 자료 (docs/site-format.md).
 
-python3 scripts/export_apt3d.py --model <v6 폴더> --outlines <윤곽 json> --out <내보낼 폴더> [--heights <실측 표 csv>]
+python3 scripts/export_apt3d.py --model <v6 폴더> --outlines <윤곽 json> --out <내보낼 폴더> [--heights <높이 표 csv> [--heights-kind measured]]
 
 - 표준 라이브러리만 쓴다. 입력 파일은 읽기만 한다.
 - 동마다 GLB 에 되풀이해 든 그림을 textures/ 로 한 번만 뺀다.
 - 벽 면은 GLB 가 아니라 윤곽의 변이다. 변을 고르는 규칙은 모델을 만들 때와 같다 (simplify_ring).
 - 높이는 --heights 표에 있는 동만 그 값으로 바꾸고, 없는 동은 모델을 만든 규칙값으로 둔다.
+- 표의 높이는 '추정' 으로 적는다. 검증을 통과한 표일 때만 --heights-kind measured 로 '실측' 이라 적는다.
 - 결과에는 거리뷰 · V-World 에서 온 값이 들 수 있다. 저장소 안으로는 내보내지 않는다.
 """
 import argparse
@@ -133,7 +134,7 @@ def simplify_ring(points, min_edge=.5, collinear_deg=5.):
 
 
 def read_heights(path):
-    """실측 표: dong, height_m (동 앞 땅 → 난간 위 끝), 있으면 floor_h_m · ground_h_m · method. 빈 높이는 못 잰 동으로 본다."""
+    """높이 표: dong, height_m (동 앞 땅 → 난간 위 끝), 있으면 floor_h_m · method. 빈 높이는 못 잰 동으로 본다."""
     out = {}
     with open(path, encoding='utf-8-sig', newline='') as f:
         rows = csv.DictReader(f)
@@ -146,8 +147,7 @@ def read_heights(path):
                 continue
             if not 3 < h < 300:
                 raise ValueError(f"{r['dong']} 의 높이 {h} m 가 이상하다")
-            out[r['dong'].strip().removesuffix('동')] = {'height': h, 'floor_h': num(r, 'floor_h_m'), 'ground_h': num(r, 'ground_h_m'),
-                                                        'method': (r.get('method') or '').strip()}
+            out[r['dong'].strip().removesuffix('동')] = {'height': h, 'floor_h': num(r, 'floor_h_m'), 'method': (r.get('method') or '').strip()}
     return out
 
 
@@ -157,7 +157,8 @@ def main():
     a.add_argument('--outlines', type=Path, required=True, help="{'towers': {'101': {'rings': [[[동, 북], …]], 'used': …}}}")
     a.add_argument('--attributes', type=Path, help='동별 식별자를 가져올 GeoJSON (buld_dong_nm · gis_idntfc_no · pnu)')
     a.add_argument('--complex', help='--attributes 에서 이 단지 이름 (buld_nm) 만 본다')
-    a.add_argument('--heights', type=Path, help='높이 실측 표 csv')
+    a.add_argument('--heights', type=Path, help='높이 표 csv')
+    a.add_argument('--heights-kind', choices=('estimated', 'measured'), default='estimated', help='표의 높이를 무엇으로 적을지 (기본 추정)')
     a.add_argument('--out', type=Path, required=True)
     a.add_argument('--id', default='site')
     a.add_argument('--name', default='복원 단지')
@@ -180,7 +181,7 @@ def main():
                 props[p['buld_dong_nm'].removesuffix('동')] = p
     unknown = set(heights) - {t['name'] for t in info['towers']}
     if unknown:
-        sys.exit(f'실측 표의 동을 모델에서 찾지 못했다: {sorted(unknown)}')
+        sys.exit(f'높이 표의 동을 모델에서 찾지 못했다: {sorted(unknown)}')
     (out / 'buildings').mkdir(parents=True, exist_ok=True)
     (out / 'textures').mkdir(exist_ok=True)
     buildings, used = [], set()
@@ -205,9 +206,9 @@ def main():
                           'y0': base, 'y1': round(base + h, 3), 'kind': t['kinds'][i], 'source': 'outline'})
         used |= slim_glb(o.model / 'buildings' / f'{name}.glb', out / 'buildings' / f'{name}.glb', out / 'textures')
         p = props.get(name, {})
-        src = {'kind': 'measured', 'method': m['method'] or f'실측 표 {o.heights.name}'} if m else \
+        src = {'kind': o.heights_kind, 'method': m['method'] or f'높이 표 {o.heights.name}'} if m else \
             {'kind': 'rule', 'method': f"1층 {o.ground_h} + {t['floors'] - 1} × {o.floor_h} + 난간 {o.parapet} m (잰 값이 아님)"}
-        measured_floor = {k2: m[k2] for k2 in ('floor_h', 'ground_h') if m and m[k2]}
+        floor = {'floor_h': m['floor_h'], 'floor_h_source': {'kind': o.heights_kind, 'method': src['method']}} if m and m['floor_h'] else {}
         buildings.append({
             'id': name, 'name': t['dong'],
             'source_ids': {k2: v for k2, v in (('gis_idntfc_no', p.get('gis_idntfc_no')), ('pnu', p.get('pnu')), ('dong', t['dong'])) if v},
@@ -215,7 +216,7 @@ def main():
             'height': round(h, 3), 'roof_height': lines[-1], 'height_source': src, 'floors': t['floors'],
             'floors_source': {'kind': 'register', 'method': '건축물대장 · V-World 층수'}, 'floor_lines': lines,
             'floor_lines_source': {'kind': 'rule', 'method': '모델의 층고를 높이에 맞춰 늘이거나 줄인 값'},
-            **({'measured_floor': measured_floor} if measured_floor else {}),
+            **floor,
             'outline': outline, 'outline_source': {'kind': 'register', 'method': towers[name].get('used', '')},
             'walls': walls, 'mesh': {'path': f'buildings/{name}.glb', 'base_y': base, 'height': model_h}})
     used |= slim_glb(o.model / 'model.glb', out / 'buildings' / 'scenery.glb', out / 'textures', SCENERY)
@@ -229,7 +230,8 @@ def main():
     (out / 'site.json').write_text(json.dumps(site, ensure_ascii=False, indent=1), encoding='utf-8')
     size = sum(f.stat().st_size for f in out.rglob('*') if f.is_file())
     print(f"{out}: {len(buildings)}동, 벽 {sum(len(b['walls']) for b in buildings)}면, 그림 {len(used)}장, {size / 1e6:.1f} MB")
-    print(f"높이: 실측 {sum(b['height_source']['kind'] == 'measured' for b in buildings)}동, 규칙값 {sum(b['height_source']['kind'] == 'rule' for b in buildings)}동")
+    kinds = [b['height_source']['kind'] for b in buildings]
+    print('높이: ' + ', '.join(f'{name} {kinds.count(k)}동' for k, name in (('measured', '실측'), ('estimated', '추정'), ('rule', '규칙값'))))
 
 
 if __name__ == '__main__':
