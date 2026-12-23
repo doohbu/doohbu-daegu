@@ -46,7 +46,7 @@ vec3 windows(vec3 base){
 #ifdef USE_MAP
   // 사진이 있으면 그 칸에서 둘레보다 어두운 곳 (유리) 만 밝힌다. 나뭇잎은 뺀다
   const vec3 Y=vec3(.2126,.7152,.0722);vec3 soft=textureLod(map,vMapUv,3.).rgb;float a=dot(textureLod(map,vMapUv,5.5).rgb,Y),b=dot(soft,Y);
-  pane*=smoothstep(-.05,.3,(a-b)/max(a,.02))*(1.-smoothstep(.01,.05,soft.g-max(soft.r,soft.b)))*(.6+.4*smoothstep(.2,1.2,dot(base,Y)/max(b,.01)));
+  pane*=smoothstep(.06,.26,(a-b)/max(a,.02))*(1.-smoothstep(.01,.05,soft.g-max(soft.r,soft.b)))*(.6+.4*smoothstep(.2,1.2,dot(base,Y)/max(b,.01)));
 #else
   if(vWall.y<0.)return vec3(0.);                       // 짧은 옆벽에는 창이 없다고 본다
   pane*=1.-.55*(1.-smoothstep(.0,.03,abs(f.x-.5)));
