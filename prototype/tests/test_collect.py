@@ -69,6 +69,17 @@ class Fake(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+FACADE = '''import json, os, shutil, sys, time
+d, code = sys.argv[1:3]
+print(json.dumps({'text': '사진을 붙이는 중입니다.'}), flush=True)
+while code == 'A10000001' and not os.path.exists(d + '/../../go'): time.sleep(.1)      # 화면이 열릴 때까지 기다린다
+if code == 'A10000001':
+    s = json.load(open(d + '/site.json')); shutil.copy(GLB, d + '/wall.glb')
+    s['buildings'][0]['mesh'] = {'path': 'wall.glb', 'base_y': 0, 'height': s['buildings'][0]['height']}
+    json.dump(s, open(d + '/site.json', 'w')); print(json.dumps({'state': 'ready', 'text': '외벽 사진을 붙였습니다.'}), flush=True)
+'''
+
+
 def post(url, headers):
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=b'', headers=headers, method='POST')) as r:
@@ -86,7 +97,8 @@ def main():
         rows = [[k, v['kaptName'], ' '.join(v['kaptAddr'].split()[:3]), None] for k, v in COMPLEX.items()]
         (sites / 'index.json').write_text(json.dumps({'format': 'light-index', 'version': 1, 'rows': rows}, ensure_ascii=False), encoding='utf-8')
         env = dict(os.environ, DATA_GO_KR_KEY='secret-gov-0001', VWORLD_API_KEY='secret-map-0002', VWORLD_DOMAIN='', PYTHONDONTWRITEBYTECODE='1')
-        srv = subprocess.Popen([sys.executable, str(PROTO / 'scripts/app_server.py'), '--sites-dir', tmp, '--port', '0', '--gap', '0.05',
+        (sites / 'facade.py').write_text(f'GLB = {str(SITE / "data/example/a.glb")!r}\n' + FACADE, encoding='utf-8')
+        srv = subprocess.Popen([sys.executable, str(PROTO / 'scripts/app_server.py'), '--sites-dir', tmp, '--port', '0', '--gap', '0.05', '--facade-cmd', f"{sys.executable} {sites / 'facade.py'}",
                                 '--vworld-url', f + '/vw', '--kapt-url', f + '/kapt', '--register-url', f + '/reg'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         try:
             base = srv.stdout.readline().strip()
@@ -112,6 +124,12 @@ def main():
                 R.add('이름에서 모델까지', got == [['101동', 15, 41.0], ['102동', 15, 41.0], ['103동', 14, 38.3], ['104동', 15, 41.0]], str(got))
                 text = pg.inner_text('#datasetBanner')
                 R.add('다른 층수를 화면에 적음', '층수가 다른 동 2개' in text and '103동 (지도 12층, 대장 14층)' in text and '추정 모델' in text, text)
+                pg.wait_for_selector('#facade:visible', timeout=10000)
+                w = pg.evaluate("()=>{const r=__t.records()[0],w=r.walls[0];return {a:w.a,b:w.b,n:w.normal,h:w.y1,id:r.id}}")
+                pg.evaluate("w=>{for(const f of [.1,.9])__t.select({point:new __t.THREE.Vector3(w.a[0]+(w.b[0]-w.a[0])*f,w.h/2,w.a[1]+(w.b[1]-w.a[1])*f),normal:new __t.THREE.Vector3(w.n[0],0,w.n[1]),buildingId:w.id,isBuilding:true,isSky:false})}", w)
+                (sites / 'go').touch()
+                pg.wait_for_function("document.getElementById('facade').textContent.includes('붙였습니다')", timeout=20000)
+                R.add('외벽이 준비되면 저절로 바뀜', len(pg.evaluate('()=>__t.plain()')) == 1 and pg.evaluate("()=>__t.scene.children.some(g=>g.children.some(c=>c.userData.buildingId))"), '새로고침 없이 바뀌고 단 조명은 그대로다')
                 n = len(SEEN)
                 pg.goto(base)
                 pg.wait_for_selector('#finderList li')

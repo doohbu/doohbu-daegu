@@ -665,6 +665,26 @@ async function makeComplex(c){
     }
   }catch(err){console.warn(err);if(making===mine)fail('서버와 연결이 끊겼습니다.');}
 }
+// ---- 외벽 사진: 상자 모델을 먼저 쓰고, 준비되면 단 조명은 그대로 둔 채 겉모습만 바꾼다 ----
+const facade=$('facade');
+function facadeNote(text,done=false){facade.hidden=!text;facade.textContent=text;facade.classList.toggle('done',done);}
+async function watchFacade(url){
+  const m=url.pathname.match(/\/sites\/auto\/([A-Z]\d+)\/site\.json$/);if(!m||site.buildings.some(b=>b.mesh))return;
+  await checkMaker();if(!canMake)return;
+  for(let miss=0;miss<20;){
+    let s=null;try{s=(await (await fetch(`./api/complex/${m[1]}`,{cache:'no-store',headers:{'X-Light-App':'1'}})).json()).photo;}catch{miss++;}
+    if(s?.state==='ready'){
+      facadeNote('실제 외벽 사진을 불러오는 중입니다.');
+      const next=readSite(await (await fetch(url,{cache:'no-store'})).json()),old=[...modelGroup.children];
+      const failed=await loadModels({buildings:next.buildings,scenery:[]},url,()=>{});
+      if(failed.length){for(const g of modelGroup.children.filter(g=>!old.includes(g))){modelGroup.remove(g);disposeObject(g);}facadeNote('외벽 사진을 불러오지 못했습니다. 새로고침해 주세요.');return;}
+      for(const g of old){modelGroup.remove(g);disposeObject(g);}
+      facadeNote(s.text,true);setTimeout(()=>facadeNote(''),6000);return;
+    }
+    if(!s||s.state==='none'||s.state==='failed'){facadeNote(s?.text||'');if(s)setTimeout(()=>facadeNote(''),8000);return;}
+    facadeNote(s.text);await new Promise(ok=>setTimeout(ok,1500));
+  }
+}
 function stopMaking(){making=null;$('making').hidden=true;$('finderForm').hidden=false;}
 $('btnOther').onclick=()=>{stopMaking();$('finderInput').focus();$('finderInput').select();};
 function finderNote(text,none=false){$('finderInfo').textContent=text;$('finderInfo').classList.toggle('none',none);}
@@ -727,7 +747,7 @@ async function init(){
     window.__hanaDataSource=site.source;
     if(site.attribution)$('attribution').textContent=site.attribution;
     const failed=await loadModels(site,url,(i,n)=>banner(`건물 모델을 불러오는 중… ${i}/${n}`));
-    dataLoaded=true;
+    dataLoaded=true;watchFacade(url);
     const notes=[site.name,`${site.label} ${countDongs(site).toLocaleString()}동`,heightSummary(site),site.terrain_note];
     if(!site.real)notes.push(site.old?'실제 대구 데이터가 아닙니다. 먼저 OSM 수집 스크립트를 실행하세요':'실제 건물이 아닙니다');
     if(site.kind==='estimated')notes.push('추정 모델');

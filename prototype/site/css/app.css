@@ -58,6 +58,8 @@ button.text{background:none;border:0;padding:6px 4px;min-height:34px;color:var(-
 @media(pointer:coarse){.moves.mouse{display:none}.moves.touch{display:flex}}
 @media(max-width:1120px) and (min-width:701px){.brand small,.brand strong{display:none}.coach{left:90px}.dataset-banner{width:220px}#attribution{display:none}}
 
+.facade{position:absolute;z-index:2;left:18px;bottom:66px;max-width:min(360px,calc(100% - 36px));padding:9px 14px;border-radius:10px;background:#0b1a27ec;border:1px solid var(--line);font-size:14px;line-height:1.5}.facade.done{color:var(--ok)}
+@media(max-width:700px){.facade{left:12px;bottom:58px}}
 /* 단지 찾기 */
 .finder{width:min(560px,calc(100vw - 24px));max-height:min(720px,calc(100dvh - 24px));padding:0;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--ink);box-shadow:0 20px 70px #000a}.finder::backdrop{background:#04101ac7}
 .finder form{display:flex;flex-direction:column;padding:26px 24px 20px;max-height:inherit}.finder h1{font-size:23px;line-height:1.35;margin:0 0 14px}.finder label{font-size:14px;color:var(--sub);margin-bottom:7px}
