@@ -8,8 +8,8 @@ const HF=[-.453,0,.891];
 const V={
  sbox:{mb:1.7,kind:'geo',f:'d/spotbox.glb',front:HF,inside:[['제자리에서',0]],up:.5},
  sview:{mb:1.1,kind:'geo',f:'d/spotviews.glb',front:HF,up:.35,z:.9},
- sdepth:{mb:4.3,kind:'geo',f:'d/spotdepth.glb',front:HF,inside:[['제자리에서',0]],up:.8,z:.5},
- smesh:{mb:6.4,kind:'geo',f:'d/spotmesh.glb',front:HF,inside:[['제자리에서',0],['1m 옆에서',1],['3m 옆에서',3]],up:.8,z:.5},
+ sdepth:{mb:6.4,kind:'geo',alt:[['DA3','d/spotmesh.glb'],['Depth Pro 2','d/spotmesh-dp2.glb']],show:'depth',front:HF,inside:[['제자리에서',0]],up:.8,z:.5},
+ smesh:{mb:6.4,kind:'geo',alt:[['DA3','d/spotmesh.glb'],['Depth Pro 2','d/spotmesh-dp2.glb']],show:'rgb',front:HF,inside:[['제자리에서',0],['1m 옆에서',1],['3m 옆에서',3]],up:.8,z:.5},
  pano:{mb:3.9,kind:'geo',f:'d/pano.glb',front:SF,up:.62,z:.72},
  align:{mb:3.6,kind:'pts',alt:[['맞춘 뒤','wall_after'],['맞추기 전','wall_before']],up:2.2,size:.2,z:.8,front:SF},
  relief:{mb:.1,kind:'geo',alt:[['요철 5배로','d/relief5.glb'],['실제 비율','d/relief1.glb']],front:[-.8,0,.6],up:.45},
@@ -30,7 +30,12 @@ const scene=new THREE.Scene();scene.background=bg;scene.add(new THREE.Hemisphere
 let draw=true,cur=null,big=null;setBg();dark.onchange=setBg;ctl.addEventListener('change',()=>draw=true);
 const gl=new GLTFLoader(),glb=(u,p)=>new Promise((ok,no)=>gl.load(u,g=>ok(g.scene),p,no));
 const texs=o=>{const s=new Set();o.traverse(m=>{if(m.material)for(const x of [m.material].flat())for(const t of Object.values(x))if(t?.isTexture)s.add(t)});return s};
-function drop(o){if(!o)return;scene.remove(o);texs(o).forEach(t=>{t.dispose();t.source.data?.close?.()});o.traverse(m=>{m.geometry?.dispose();if(m.material)[m.material].flat().forEach(x=>x.dispose())})}
+// 깊이만 / 사진 + 깊이: 같은 면에 재질만 바꿔 끼운다. 색은 카메라(원점)까지의 거리(로그)로 정한다
+const depthMat=()=>new THREE.ShaderMaterial({side:THREE.DoubleSide,vertexShader:'varying float r;void main(){r=length((modelMatrix*vec4(position,1.)).xyz);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:'varying float r;void main(){float s=clamp(log(r/2.)/log(20.),0.,1.);vec3 a=vec3(.176,.333,.647),b=vec3(.882,.863,.765),c=vec3(.784,.294,.157);gl_FragColor=vec4(s<.5?mix(a,b,s*2.):mix(b,c,s*2.-1.),1.);}'});
+function skin(v){if(!v.obj||!v.c.show)return;v.obj.traverse(m=>{if(!m.isMesh)return;m.userData.rgb??=m.material;m.userData.depth??=depthMat();m.material=m.userData[v.skin]});draw=true}
+function setSkin(v,k){v.skin=k;v.skins.forEach(([x,b])=>b.setAttribute('aria-pressed',x===k));v.legend.hidden=k!=='depth';skin(v)}
+function drop(o){if(!o)return;o.traverse(m=>{if(m.userData.rgb){m.userData.depth.dispose();m.material=m.userData.rgb}});scene.remove(o);texs(o).forEach(t=>{t.dispose();t.source.data?.close?.()});o.traverse(m=>{m.geometry?.dispose();if(m.material)[m.material].flat().forEach(x=>x.dispose())})}
 // 사진에는 햇빛이 이미 들어 있어 그대로 보이고, 사진 없는 면만 빛을 받는다.
 function photo(o){o.traverse(m=>{const a=m.material;if(m.isMesh&&m.geometry.attributes.color){m.material=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide});a.dispose();return}if(!m.isMesh||!a.map)return;a.map.anisotropy=8;m.material=new THREE.MeshBasicMaterial({map:a.map,alphaTest:a.alphaTest,transparent:a.transparent,side:a.side,color:a.color});a.dispose()});return o}
 function facing(o){const v=new THREE.Vector3(),n=new THREE.Vector3(),e1=new THREE.Vector3(),e2=new THREE.Vector3(),a=new THREE.Vector3();o.updateMatrixWorld(true);
@@ -63,7 +68,8 @@ const LOAD={
    (b?f:g).add(o);p({loaded:++n,total:list.length+1})}return g}};
 let touched=false,nudge=null;
 function mark(v,k){v.views.forEach(([x,b])=>b.setAttribute('aria-pressed',x===k))}
-function used(){if(cur&&!cur.ins)mark(cur,null);nudge=null;if(!touched){touched=true;views.forEach(v=>v.coach.hidden=true)}}
+function seen(){if(!touched){touched=true;views.forEach(v=>v.coach.hidden=true)}}
+function used(){if(cur&&!cur.ins)mark(cur,null);nudge=null;seen()}
 ctl.addEventListener('start',used);
 function sway(){if(touched||matchMedia('(prefers-reduced-motion:reduce)').matches)return;nudge={t0:performance.now(),o:cam.position.clone().sub(ctl.target)}}
 const UP=new THREE.Vector3(0,1,0);
@@ -85,7 +91,7 @@ function show(v){if(cur!==v)leave();cur=v;scene.add(v.obj);v.stage.insertBefore(
  const i=kept.indexOf(v);if(i>=0)kept.splice(i,1);kept.push(v);while(kept.length>2){const x=kept.shift();drop(x.obj);x.obj=null}}
 async function open(v,i=v.i){if(v.busy)return;if(v.obj&&i===v.i){if(cur!==v)show(v);return}
  v.busy=true;v.go.hidden=true;v.msg.textContent='불러오는 중';try{const o=await LOAD[v.c.kind](v.c,e=>{if(e.total)v.msg.textContent=`불러오는 중 ${Math.min(100,Math.round(e.loaded/e.total*100))}%`},i);
-  if(v.obj){const k=cur===v&&v.live;if(k)v.cam=[cam.position.clone(),ctl.target.clone()];drop(v.obj)}v.obj=o;v.i=i;v.alts.forEach((b,k)=>b.setAttribute('aria-pressed',k===i));v.msg.textContent='';v.box.dataset.ready=i;
+  if(v.obj){const k=cur===v&&v.live;if(k)v.cam=[cam.position.clone(),ctl.target.clone()];drop(v.obj)}v.obj=o;v.i=i;skin(v);v.alts.forEach((b,k)=>b.setAttribute('aria-pressed',k===i));v.msg.textContent='';v.box.dataset.ready=i;
   if(!v.box.closest('section').hidden&&(want===v||cur===v||!cur||big===v))show(v);else kept.push(v)}
  catch(e){console.error(e);v.msg.textContent='불러오지 못했습니다. 연결을 확인하고 다시 눌러 주세요.';v.go.hidden=false}v.busy=false}
 let want=null;
@@ -98,12 +104,14 @@ const views=$$('.v').map(box=>{const c=V[box.dataset.v],v={box,c,i:0},B=(t,f,cl=
  v.img=el('img',{src:`img/p-${box.dataset.v}.webp`,alt:'',onerror(){this.style.visibility='hidden'},onload(){this.style.visibility=''}});v.msg=el('div',{className:'msg'});v.msg.setAttribute('role','status');v.go=B(`3D 열기 (${c.mb<1?'1MB 이하':Math.round(c.mb)+'MB'})`,()=>{want=v;open(v)},'go');v.stage=el('div',{className:'stage'},v.img,v.msg,v.go);
  v.stage.addEventListener('wheel',e=>{if(big!==v&&!e.ctrlKey)e.stopPropagation()},{capture:true,passive:true});
  v.spin=B('자동 회전',act(()=>{used();ctl.autoRotate=!ctl.autoRotate;v.spin.setAttribute('aria-pressed',ctl.autoRotate)}));v.spin.setAttribute('aria-pressed','false');v.exp=B('크게 보기',()=>{if(!v.obj)open(v);else if(cur!==v)show(v);expand(v,big!==v)},'exp');
- v.alts=(c.alt||[]).map(([t],i)=>{const b=B(t,()=>open(v,i));b.setAttribute('aria-pressed',i===0);return b});
+ v.alts=(c.alt||[]).map(([t],i)=>{const b=B(t,()=>{seen();open(v,i)});b.setAttribute('aria-pressed',i===0);return b});
  v.views=[...(c.inside||[]).map(([t,x])=>[x,t]),['out',c.inside?'밖에서':'앞에서'],...(c.kind==='bld'||c.back?[['back','뒤에서']]:[]),...(c.inside?[]:[['top','위에서']])].map(([k,t])=>{const b=B(t,act(()=>{if(k!==0&&!touched)used();view(v,k)}));b.setAttribute('aria-pressed','false');return [k,b]});
  v.seg=el('div',{className:'seg',hidden:true},...v.views.map(x=>x[1]));v.seg.setAttribute('role','group');v.seg.setAttribute('aria-label','보는 자리');
  v.tools=el('div',{className:'tools',hidden:true},...(c.inside?[]:[v.spin]),v.exp);
  const coarse=matchMedia('(pointer:coarse)').matches;v.coach=el('div',{className:'coach',hidden:true},el('b',{textContent:coarse?'옆으로 밀어 돌려 보세요':'마우스로 끌어 돌려 보세요'}),el('span',{textContent:c.inside?'제자리에서 고개를 돌리듯 움직입니다':coarse?'두 손가락으로 확대합니다':'‘크게 보기’에서는 휠로 확대합니다'}));
- v.stage.append(v.coach,v.seg,v.tools);v.bar=el('div',{className:'bar'},...(v.alts.length?[el('span',{className:'lab',textContent:'모델'}),...v.alts]:[]));v.bar.hidden=!v.alts.length;
+ v.stage.append(v.coach,v.seg,v.tools);v.bar=el('div',{className:'bar'},...(v.alts.length?[el('span',{className:'lab',textContent:'모델'}),...v.alts]:[]));
+ if(c.show){v.skin=c.show;v.skins=[['depth','깊이만'],['rgb','사진 + 깊이']].map(([k,t])=>[k,B(t,act(()=>{seen();setSkin(v,k)}))]);v.legend=el('div',{className:'legend'},'2m',el('i'),'40m');v.stage.append(v.legend);
+  v.bar=el('div',{className:'bar pick'},el('div',{className:'grp'},el('span',{className:'lab',textContent:'모델'}),...v.alts),el('div',{className:'grp'},el('span',{className:'lab',textContent:'보기'}),...v.skins.map(x=>x[1])));setSkin(v,v.skin)}v.bar.hidden=!v.alts.length;
  box.append(v.stage,v.bar);return v});
 $$('.f').forEach(box=>{const d=box.dataset,src=d.src||`http://${location.hostname}:${d.port}/`,st=el('div',{className:'stage'}),go=el('button',{type:'button',className:'go',textContent:`3D 열기 (${d.mb}MB)`}),ex=el('button',{type:'button',className:'exp',textContent:'크게 보기',hidden:true}),cl=el('button',{type:'button',textContent:'끄기',hidden:true});
  if(d.poster||d.port)st.append(el('img',{src:d.poster||`img/p-${d.port}.webp`,alt:'',onerror(){this.remove()}}));st.append(go);let fr;

@@ -41,19 +41,22 @@ def cards():
     b = trimesh.creation.icosphere(2, .22); b.visual = trimesh.visual.TextureVisuals(material=PM(baseColorFactor=[215, 60, 45, 255], metallicFactor=0., roughnessFactor=1.)); out('spotviews.glb', I + [('cam', b)])
 
 
-def surf():
-    D = S + 'spot_SXE/da3_faces1008/'; st = 14; T, C = [], []; lost = {}
+def dp2(): surf(S + 'spot_lab/dp2/faces_H_c4/' + ID + '/', '-dp2')
+
+
+def surf(D=S + 'spot_SXE/da3_faces1008/', tag=''):
+    st = 14; T, C = [], []; lost = {}
     for n, A in AX.items():
         d = np.load(f'{D}depth_{n}.npy', mmap_mode='r'); ij = np.append(np.arange(0, 2048, st), 2047); k = len(ij); z = np.array(d[np.ix_(ij, ij)], float); z[~(z > 0)] = np.nan
         if n == 'top': z[np.asarray(Image.open(PH + 'top.jpg').convert('RGB'))[np.ix_(ij, ij)].min(-1) > 200] = np.nan      # 햇빛 번짐을 물체로 잡은 곳
-        x = (ij + .5) / 1024 - 1; X = np.stack([x[None, :] * z, x[:, None] * z, z], -1).reshape(-1, 3); r = np.linalg.norm(X, axis=1); r[r > 60] = np.nan
+        x = (ij + .5) / 1024 - 1; x[0], x[-1] = -1, 1; X = np.stack([x[None, :] * z, x[:, None] * z, z], -1).reshape(-1, 3); r = np.linalg.norm(X, axis=1); r[r > 60] = np.nan
         q = np.arange(k * k).reshape(k, k); a, b, c, e = q[:-1, :-1].ravel(), q[:-1, 1:].ravel(), q[1:, 1:].ravel(), q[1:, :-1].ravel(); F = np.r_[np.c_[a, b, c], np.c_[a, c, e]]
         t = r[F]; F = F[np.isfinite(t).all(1) & (np.nanmax(np.nan_to_num(t, nan=9e9), 1) < 1.13 * np.nanmin(np.nan_to_num(t, nan=9e9), 1))]
         u, inv = np.unique(F, return_inverse=True); F = inv.reshape(-1, 3); lost[n] = round(1 - len(F) / (2 * (k - 1) ** 2), 2); P = g3(X[u] @ A @ R0.T); uv = np.c_[(ij[u % k] + .5) / 2048, 1 - (ij[u // k] + .5) / 2048]
         T.append((n, trimesh.Trimesh(P, F, process=False, visual=tex(Image.open(PH + n + '.jpg').resize((1280, 1280), Image.LANCZOS), uv, n))))
         s = np.clip(np.log(r[u] / 2) / np.log(20), 0, 1)[:, None]; col = np.where(s < .5, np.array([45, 85, 165]) + (np.array([225, 220, 195]) - [45, 85, 165]) * s * 2, np.array([225, 220, 195]) + (np.array([200, 75, 40]) - [225, 220, 195]) * (s * 2 - 1))
         C.append((n, trimesh.Trimesh(P, F, process=False, vertex_colors=np.c_[col, np.full(len(col), 255)].astype(np.uint8))))
-    print('빈 비율', lost, '삼각형', sum(len(m.faces) for _, m in T)); out('spotmesh.glb', T); out('spotdepth.glb', C); f = R0 @ [0, 1, 0]; print('앞 방향', [round(float(v), 3) for v in (f[0], f[2], -f[1])])
+    print('빈 비율', lost, '삼각형', sum(len(m.faces) for _, m in T)); out(f'spotmesh{tag}.glb', T); f = R0 @ [0, 1, 0]; print('앞 방향', [round(float(v), 3) for v in (f[0], f[2], -f[1])])
 
 
 def many():
