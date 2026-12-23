@@ -12,7 +12,8 @@
    "address": "대구 북구 · 중구",
    "dongs": 202,
    "site": "daegu-1km.json",
-   "note": "건물을 상자 모양으로 세운 지도"
+   "note": "건물을 상자 모양으로 세운 지도",
+   "partial": true
   },
   {
    "id": "example",
@@ -23,7 +24,8 @@
    "address": "가상의 단지",
    "dongs": 3,
    "site": "example/site.json",
-   "note": "실제 건물이 아닌 연습용"
+   "note": "실제 건물이 아닌 연습용",
+   "partial": true
   }
  ]
 }

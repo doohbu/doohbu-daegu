@@ -688,7 +688,9 @@ async function openFinder(){
   stopMaking();const box=$('finder');$('btnFinderClose').hidden=!dataLoaded;if(!box.open)box.showModal();$('finderInput').focus();
   if(complexes){drawChoices();return;}
   $('finderInfo').textContent='단지 목록을 불러오는 중입니다.';
-  try{await checkMaker();complexes=await loadCatalogs(['./sites/catalog.json','./sites/auto/catalog.json','./data/catalog.json']);drawChoices();}
+  try{await checkMaker();complexes=await loadCatalogs(['./sites/catalog.json','./sites/auto/catalog.json','./data/catalog.json']);
+    // 단지 단위로 연다. 온전한 단지가 하나라도 있으면 연습용 · 지역 지도 · 한 동짜리 시험판은 후보에 넣지 않는다
+    const whole=complexes.filter(c=>!c.partial);if(whole.length)complexes=whole;drawChoices();}
   catch(err){console.error(err);finderNote(err.message,true);return;}
   // 전국 이름은 뒤이어 읽는다. 못 읽어도 준비된 단지는 열 수 있다
   try{everywhere=await loadIndex('./sites/index.json',complexes);if(everywhere.length&&$('finderInput').value.trim())drawChoices();}catch(err){console.warn(err);}

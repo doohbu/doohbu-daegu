@@ -32,6 +32,12 @@ def main(sites):
     catalog = json.loads((SITE / 'data/catalog.json').read_text(encoding='utf-8'))['complexes']
     if sites:
         catalog = json.loads((sites / 'catalog.json').read_text(encoding='utf-8'))['complexes'] + catalog
+    if sites and (sites / 'auto/catalog.json').is_file():
+        ids = {c['id'] for c in catalog}
+        extra = [c for c in json.loads((sites / 'auto/catalog.json').read_text(encoding='utf-8'))['complexes'] if c['id'] not in ids]
+        n = len(json.loads((sites / 'catalog.json').read_text(encoding='utf-8'))['complexes'])
+        catalog[n:n] = extra
+    catalog = [c for c in catalog if not c.get('partial')] or catalog          # 온전한 단지만 후보다
     with sync_playwright() as p:
         b = p.chromium.launch(args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
         pg = b.new_page(viewport={'width': 1250, 'height': 800})
