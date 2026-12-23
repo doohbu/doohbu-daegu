@@ -28,7 +28,8 @@ def has(pg, sel):
 
 def reset(pg):
     pg.keyboard.press('Escape')
-    pg.click('#btnClear')
+    if pg.locator('#btnClear').is_visible():                   # 단 조명이 없으면 보이지 않는다
+        pg.click('#btnClear')
     pg.click('[data-tool=line]')
 
 

@@ -21,73 +21,111 @@
     <header class="topbar">
       <div class="brand"><span class="logo">H</span><div><strong>HANA LIGHT SIMULATOR</strong><small>PRIVATE · 3D 조명 설계 V3</small></div></div>
       <div class="top-actions">
-        <button type="button" id="btnHome" class="ghost">처음 위치로</button>
-        <button type="button" id="btnDay" class="ghost">☀ 낮</button>
-        <button type="button" id="btnNight" class="ghost active">☾ 밤</button>
+        <button type="button" id="btnHome" class="ghost">전체 보기</button>
+        <button type="button" id="btnDay" class="ghost">낮</button>
+        <button type="button" id="btnNight" class="ghost active">밤</button>
       </div>
     </header>
     <div class="dataset-banner" id="datasetBanner" role="status">3D 도시 데이터를 불러오는 중…</div>
-    <aside class="panel" aria-label="조명 설정 패널">
-      <h2>조명 설치</h2>
-      <p class="muted smaller" id="guide">아래에서 조명 종류를 선택하세요.</p>
-      <div class="tool-grid">
-        <button type="button" class="tool active" data-tool="line">▰<span>라인조명</span><small>2점 설치</small></button>
-        <button type="button" class="tool" data-tool="indirect">◈<span>간접조명</span><small>3점 설치</small></button>
-        <button type="button" class="tool" data-tool="flood">◉<span>투광기</span><small>1점 설치</small></button>
-      </div>
-      <h3>다음 설치의 설정</h3>
-      <div class="tones" role="group" aria-label="다음 설치의 색">
-        <button type="button" data-color="3000K" class="active"><i class="tone" style="background:#ffb46b"></i>3000K<small>전구색</small></button>
-        <button type="button" data-color="6500K"><i class="tone" style="background:#fff9fd"></i>6500K<small>백색</small></button>
-        <button type="button" data-color="rgb"><i class="tone rgb"></i>RGB<small>직접 고름</small></button>
-      </div>
-      <div class="controls">
-        <label id="colorRow" hidden>RGB 색 <input id="color" type="color" value="#3b82ff" /></label>
-        <label>밝기 <input id="intensity" type="range" min="1" max="10" value="7" step="1" /><output id="intensityVal">7</output></label>
-        <label>수직·수평 정렬 <input id="snapAxis" type="checkbox" checked /><output>자동</output></label>
-        <label>외벽 돌출 <input id="surfaceOffset" type="range" min="8" max="50" value="18" step="2" /><output id="surfaceOffsetVal">18 cm</output></label>
-        <label>투광기 상향각 <input id="elevation" type="range" min="-25" max="85" value="40" step="5" /><output id="elevationVal">40°</output></label>
-        <label>조사각 (투광기) <input id="angle" type="range" min="15" max="100" value="45" step="5" /><output id="angleVal">45°</output></label>
-      </div>
-      <div id="buildingInfo" class="building" hidden><strong id="buildingName"></strong><span id="buildingHeight"></span><span id="buildingCaution" class="warn" hidden></span></div>
-      <div id="status" class="status" role="status">시작점을 건물에서 클릭하세요.</div>
-      <div class="metrics">
-        <div><small>라인조명 <b id="lineCount">0개</b></small><strong id="lineTotal">0.00 m</strong></div>
-        <div><small>간접조명 <b id="indirectCount">0개</b></small><strong id="indirectTotal">0.00 m</strong></div>
-        <div><small>투광기</small><strong id="floodCount">0대</strong></div>
-      </div>
-      <p class="caution">길이는 3D 모델 기준 추정치입니다. 시공 전 현장 실측이 필요합니다.</p>
-      <h3>설치 목록 <span id="itemCount">0</span></h3>
-      <div id="installList" class="install-list"><span class="muted smaller">아직 설치한 조명이 없습니다.</span></div>
-      <section id="selected" class="sel-panel" aria-label="선택한 조명의 설정" hidden>
-        <h3>선택한 조명의 설정 <span id="selTitle"></span></h3>
-        <div class="tones" role="group" aria-label="선택한 조명의 색">
-          <button type="button" data-sel-color="3000K">3000K</button>
-          <button type="button" data-sel-color="6500K">6500K</button>
-          <button type="button" data-sel-color="rgb">RGB</button>
+
+    <!-- 지금 할 일. 단계와 안내를 한곳에서만 말한다 -->
+    <div class="coach" id="coach">
+      <ol id="steps" aria-hidden="true"></ol>
+      <div id="status" role="status">건물을 불러오는 중입니다.</div>
+      <button type="button" id="btnCancel" hidden>취소</button>
+    </div>
+    <div id="hoverTip" class="hover-tip" hidden></div>
+
+    <aside class="panel" id="panel" aria-label="조명 설정">
+      <button type="button" id="btnFold" class="fold" aria-expanded="true">설정 접기</button>
+      <div id="addView">
+        <h2>조명 고르기</h2>
+        <div class="tool-grid">
+          <button type="button" class="tool active" data-tool="line" aria-pressed="true">
+            <svg viewBox="0 0 48 36" aria-hidden="true"><path class="wall" d="M4 3h40v30H4z"/><path class="glow" d="M9 13h30"/></svg>
+            <span>라인조명<small>벽을 따라 빛나는 선</small></span></button>
+          <button type="button" class="tool" data-tool="indirect" aria-pressed="false">
+            <svg viewBox="0 0 48 36" aria-hidden="true"><path class="wall" d="M4 3h40v30H4z"/><path class="wash" d="M9 28h30L42 8H6z"/><path class="glow" d="M9 28h30"/></svg>
+            <span>간접조명<small>벽면을 은은하게 비춤</small></span></button>
+          <button type="button" class="tool" data-tool="flood" aria-pressed="false">
+            <svg viewBox="0 0 48 36" aria-hidden="true"><path class="wall" d="M4 3h40v30H4z"/><path class="wash" d="M24 30 10 6h28z"/><circle class="dot" cx="24" cy="30" r="3.4"/></svg>
+            <span>투광기<small>한 점에서 넓게 비춤</small></span></button>
+        </div>
+
+        <h2>빛 고르기</h2>
+        <div class="tones" role="group" aria-label="새로 달 조명의 색">
+          <button type="button" data-color="3000K" class="active"><i class="tone" style="background:#ffb46b"></i>전구색<small>3000K</small></button>
+          <button type="button" data-color="6500K"><i class="tone" style="background:#fff9fd"></i>하얀색<small>6500K</small></button>
+          <button type="button" data-color="rgb"><i class="tone rgb"></i>다른 색<small>직접 고르기</small></button>
         </div>
         <div class="controls">
-          <label id="selColorRow" hidden>RGB 색 <input id="selColor" type="color" /></label>
-          <label><span id="selUName">벽 왼쪽 끝에서 (m)</span><input id="selU" type="number" step="0.1" /></label>
-          <label><span id="selVName">벽 아래에서 (m)</span><input id="selV" type="number" step="0.1" /></label>
-          <label data-only="strip">길이 (m)<input id="selLength" type="number" step="0.1" min="0.2" /></label>
-          <label>밝기 <input id="selIntensity" type="range" min="1" max="10" step="1" /><output id="selIntensityVal"></output></label>
-          <label>외벽 돌출 <input id="selOffset" type="range" min="8" max="50" step="1" /><output id="selOffsetVal"></output></label>
-          <label data-only="flood">상향각 <input id="selElevation" type="range" min="-25" max="85" step="1" /><output id="selElevationVal"></output></label>
-          <label data-only="flood">조사각 <input id="selAngle" type="range" min="15" max="100" step="1" /><output id="selAngleVal"></output></label>
-          <label data-only="flood">좌우 방향 <input id="selPan" type="range" min="-180" max="180" step="1" /><output id="selPanVal"></output></label>
+          <label id="colorRow" hidden>색 <input id="color" type="color" value="#3b82ff" /></label>
+          <label>밝기 <input id="intensity" type="range" min="1" max="10" value="7" step="1" /><output id="intensityVal">7</output></label>
         </div>
-      </section>
-      <div class="action-grid">
-        <button type="button" id="btnUndo">↶ 되돌리기</button>
-        <button type="button" id="btnDelete">선택 삭제</button>
-        <button type="button" id="btnExport">JSON 저장</button>
-        <button type="button" id="btnImport">JSON 불러오기</button>
-        <button type="button" id="btnClear" class="danger">전체 삭제</button>
+        <details class="more">
+          <summary>자세한 설정</summary>
+          <div class="controls">
+            <label data-for="strip">반듯하게 맞추기 <input id="snapAxis" type="checkbox" checked /></label>
+            <label>벽에서 띄우기 <input id="surfaceOffset" type="range" min="8" max="50" value="18" step="2" /><output id="surfaceOffsetVal">18 cm</output></label>
+            <label data-for="flood">위로 드는 각도 <input id="elevation" type="range" min="-25" max="85" value="40" step="5" /><output id="elevationVal">40°</output></label>
+            <label data-for="flood">빛이 퍼지는 폭 <input id="angle" type="range" min="15" max="100" value="45" step="5" /><output id="angleVal">45°</output></label>
+          </div>
+        </details>
+
+        <div id="buildingInfo" class="building" hidden>
+          <strong id="buildingName"></strong><span id="buildingHeight"></span><span id="buildingCaution" class="warn" hidden></span>
+          <button type="button" id="btnNear">이 건물 가까이 보기</button>
+        </div>
+
+        <div class="list-head"><h2>단 조명 <span id="itemCount">0</span></h2><button type="button" id="btnClear" class="text danger">모두 지우기</button></div>
+        <div id="installList" class="install-list"></div>
+        <div class="metrics" id="metrics" hidden>
+          <div><small>라인조명 <b id="lineCount">0개</b></small><strong id="lineTotal">0.00 m</strong></div>
+          <div><small>간접조명 <b id="indirectCount">0개</b></small><strong id="indirectTotal">0.00 m</strong></div>
+          <div><small>투광기</small><strong id="floodCount">0대</strong></div>
+          <p class="caution">3D 모델로 잰 길이입니다. 시공 전에 현장에서 다시 재 주세요.</p>
+        </div>
+        <div class="files">
+          <button type="button" id="btnExport">작업 저장</button>
+          <button type="button" id="btnImport">불러오기</button>
+        </div>
       </div>
+
+      <section id="selected" aria-label="고른 조명 고치기" hidden>
+        <button type="button" id="btnBack" class="text">← 돌아가기</button>
+        <h2 id="selTitle"></h2>
+        <div class="tones" role="group" aria-label="고른 조명의 색">
+          <button type="button" data-sel-color="3000K"><i class="tone" style="background:#ffb46b"></i>전구색<small>3000K</small></button>
+          <button type="button" data-sel-color="6500K"><i class="tone" style="background:#fff9fd"></i>하얀색<small>6500K</small></button>
+          <button type="button" data-sel-color="rgb"><i class="tone rgb"></i>다른 색<small>직접 고르기</small></button>
+        </div>
+        <div class="controls">
+          <label id="selColorRow" hidden>색 <input id="selColor" type="color" /></label>
+          <label>밝기 <input id="selIntensity" type="range" min="1" max="10" step="1" /><output id="selIntensityVal"></output></label>
+          <label data-only="strip">길이 (m) <input id="selLength" type="number" step="0.1" min="0.2" /></label>
+          <label data-only="flood">좌우 방향 <input id="selPan" type="range" min="-180" max="180" step="1" /><output id="selPanVal"></output></label>
+          <label data-only="flood">위로 드는 각도 <input id="selElevation" type="range" min="-25" max="85" step="1" /><output id="selElevationVal"></output></label>
+          <label data-only="flood">빛이 퍼지는 폭 <input id="selAngle" type="range" min="15" max="100" step="1" /><output id="selAngleVal"></output></label>
+        </div>
+        <details class="more">
+          <summary>위치 옮기기</summary>
+          <div class="controls">
+            <label><span id="selUName">왼쪽 끝에서 (m)</span><input id="selU" type="number" step="0.1" /></label>
+            <label><span id="selVName">바닥에서 (m)</span><input id="selV" type="number" step="0.1" /></label>
+            <label>벽에서 띄우기 <input id="selOffset" type="range" min="8" max="50" step="1" /><output id="selOffsetVal"></output></label>
+          </div>
+        </details>
+        <button type="button" id="btnDelete" class="danger wide">이 조명 지우기</button>
+      </section>
       <input id="fileImport" type="file" accept=".json,application/json" hidden />
     </aside>
-    <footer class="bottom-help">좌클릭: 조명 지점 선택 · 수직/수평 자동 정렬 · 목록에서 골라 위치 · 길이 · 각도 고치기 · 드래그: 회전 · 우클릭/두 손가락 이동: 이동 · 휠/핀치: 확대 · ESC: 선택 초기화 <span id="attribution">© OpenStreetMap contributors (ODbL)</span></footer>
+
+    <footer class="bottom-bar">
+      <button type="button" id="btnUndo">되돌리기</button>
+      <p class="moves mouse"><span><b>끌기</b> 돌려 보기</span><span><b>휠</b> 확대</span><span><b>오른쪽 버튼으로 끌기</b> 옮기기</span></p>
+      <p class="moves touch"><span><b>한 손가락</b> 돌려 보기</span><span><b>두 손가락</b> 확대 · 옮기기</span></p>
+      <span id="attribution">© OpenStreetMap contributors (ODbL)</span>
+    </footer>
   </main>
   <script type="module" src="./js/app.js"></script>
 </body>
