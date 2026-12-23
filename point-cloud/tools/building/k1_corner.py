@@ -1,0 +1,4 @@
+"""동 끝 모서리: 앞면 평면에 한 장씩 편 띠 (z 12–24). k1_corner.py <동> <자세> <면> <깊이> <s 가운데> <출력>"""
+from e1_ortho import *; k, pp, f, d, sc, out = sys.argv[1:7]; d, sc = float(d), float(sc); P = load_poses(pp); c, t, n = side(k, f); px = 30; S = np.arange(sc - 4, sc + 4, 1 / px); Z = np.arange(22, 17, -1 / px); W = np.zeros((len(Z), len(S), 3)); W[..., :2] = c + t * S[None, :, None] + n * d; W[..., 2] = Z[:, None]; C = [q for q in choose(k, P, f, d, 'all', sc - 2, sc + 2) if abs(q[0] - sc) < 1.5 * q[1]]; C = [C[i] for i in np.unique(np.linspace(0, len(C) - 1, 16).round().astype(int))]; T = []
+for sp, dp, p in C: T.append(mark(rgb((p, P[p], W)), S, Z, px, 1)); cv2.putText(T[-1], f'{p[:4]} s{sp:.0f} d{dp:.0f}', (60, 145), 0, .45, (255, 0, 255), 1)
+T += [np.zeros_like(T[0])] * (-len(T) % 4); cv2.imwrite(out, np.vstack([np.hstack([cv2.copyMakeBorder(x, 0, 4, 0, 4, 0) for x in T[i:i + 4]]) for i in range(0, len(T), 4)]))

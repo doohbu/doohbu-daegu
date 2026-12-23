@@ -1,0 +1,6 @@
+"""층 줄을 층마다 잰 값으로 (한 동). w3_apply.py <동>. w2_apply 와 같은 셈"""
+from clib import *
+k = sys.argv[1]; J = json.load(open(B + 'walls.json')); t = J['towers'][k]; A_ = json.load(open(WK + f'lines_{k}.json')); A = [(z + s, n) for z, s, n in A_ if n >= min(20, .5 * max(x[2] for x in A_))]; m = np.array([a[0] for a in A]); lo = (m > 8) & (m < 39); i = np.arange(len(m)); pl = float(np.polyfit(i[lo], m[lo], 1)[0]); hi = m > 37; ph = float(np.polyfit(i[hi], m[hi], 1)[0]) if hi.sum() > 1 else None; down = []; z = m[0]
+while z - pl > t['ground_z']['S'] + 1: z -= pl; down.append(z)
+L = sorted(down) + m.tolist(); t.setdefault('floor_lines_z_prev', t['floor_lines_z']); t.setdefault('floor_pitch_prev_m', t['floor_pitch_m']); t.update(floor_lines_z=[round(float(v), 2) for v in L], floor_lines_measured=[False] * len(down) + [True] * len(m), floor_pitch_m=round(pl, 3), floor_pitch_upper_m=ph and round(ph, 3), floor_pitch_note='floor_pitch_m 은 z 39 m 아래, floor_pitch_upper_m 은 그 위', floor_pitch_uncertainty_m=.02, floor_lines_uncertainty_m=.1)
+print(k, '줄', len(L), '간격 아래 %.3f 위 %s' % (pl, ph and round(ph, 3)), '맨 위 줄 %.2f 난간 %.2f' % (L[-1], t['parapet_z'])); json.dump(J, open(B + 'walls.json', 'w'), ensure_ascii=False, indent=1)

@@ -1,0 +1,3 @@
+#!/bin/bash
+# 208동 뒷면을 고친 자세로: e2.sh 스크립트 인자…
+export K=208 FC=N NOBR=1 PF=../work/back2/pose_208N.npz; exec ./run.sh "$@"

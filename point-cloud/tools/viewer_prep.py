@@ -1,8 +1,9 @@
 """3D 뷰어용 자료 (내부 전용, 이 컴퓨터 안에서만 본다). 기존 결과 파일은 읽기만 하고 work/viewer/ 에 새로 쓴다.
 
-사용: venv/bin/python -I viewer_prep.py [--max-vggt 3000000]
+사용: venv/bin/python -I viewer_prep.py [--max-vggt 3000000] [--src vggt_full] [--out-vggt vggt.npz] [--only-vggt] [--conf-q 0.7]
 - vggt.npz: vggt_graph.py 의 합친 점과 같은 규칙 (파노라마마다 가장 가운데 덩어리, 신뢰도 70 분위 위, 60 m 안, 3 화소마다)
   으로 다시 뽑으며, 그 화소의 색을 GPU 로 다시 그린 뷰 (views_gpu) 에서 붙인다. --max-vggt 개로 고르게 솎는다.
+  --src 는 work/ 아래 덩어리 폴더다 (기본 vggt_full; 2026-11-11 VGGT-Ω 전체 실행 vggt_omega_full 에 쓰려고 더함). 뷰 크기는 덩어리 깊이 크기를 따른다.
 - colmap.npz: merged.json 에 쓰인 COLMAP 조각들의 맞춘 점 + COLMAP 색.
 - mesh.npz: 네이버 메시 점 (COLMAP 자세, naver_mesh_world_sfmpose0.npz) 을 100만 개로 솎음.
 - lines.npz: 단지 동 V-World 윤곽을 v5 바닥 높이 · v5 꼭대기 높이 두 고리 + 꼭짓점 세로선으로 (v5 높이 상자), 주변 건물 윤곽 (땅 높이 근사).
@@ -22,10 +23,11 @@ IDS = set(sys.argv[sys.argv.index('--ids') + 1].split(',')) if '--ids' in sys.ar
 STRIDE = int(sys.argv[sys.argv.index('--stride') + 1]) if '--stride' in sys.argv else 3
 OUT_V = sys.argv[sys.argv.index('--out-vggt') + 1] if '--out-vggt' in sys.argv else 'vggt.npz'
 ONLY_V = '--only-vggt' in sys.argv
+CONF_Q = float(sys.argv[sys.argv.index('--conf-q') + 1]) if '--conf-q' in sys.argv else 0.7   # vggt_graph 기본값; 2026-11-11 VGGT-Ω 전체 층은 0.3
 rng = np.random.default_rng(0)
 t0 = time.time()
 # ---- VGGT (vggt_graph.py 와 같은 규칙) ----
-d = os.path.join(W, 'vggt_full')
+d = os.path.join(W, sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv else 'vggt_full')
 g = np.load(os.path.join(d, 'graph_sim3.npz')); s, R, T, kept = g['s'], g['R'], g['T'], [int(c) for c in g['ci']]
 CH = []
 for i, ci in enumerate(kept):
@@ -36,7 +38,7 @@ for i, ci in enumerate(kept):
     Cp = {p: Cc[pano == p].mean(0) for p in ups}
     cf = c['conf'].astype(np.float32)
     CH.append({'i': i, 'ci': ci, 'K': c['intrinsic'].astype(np.float64), 'R': Rk, 't': tk, 'pano': pano, 'face': c['face'],
-               'dep': c['depth'].astype(np.float32), 'cf': cf, 'thr': np.quantile(cf, 0.7), 'Cp': Cp, 'ups': ups, 'H': c['depth'].shape[1]})
+               'dep': c['depth'].astype(np.float32), 'cf': cf, 'thr': np.quantile(cf, CONF_Q), 'Cp': Cp, 'ups': ups, 'H': c['depth'].shape[1]})
 best = {}
 for c in CH:
     cen = np.mean([c['Cp'][p] for p in c['ups']], axis=0)
@@ -68,7 +70,7 @@ for n, (p, (c, _)) in enumerate(sorted(best.items())):
     if n % 50 == 0:
         print(f'  {n}/{len(best)} ({time.time() - t0:.0f}초)', flush=True)
 P = np.concatenate(Ps); C = np.concatenate(Cs)
-print('VGGT 점', len(P), '(전체 · 3 화소마다면 합친 점구름과 같은 수여야 함: 44,760,027)', flush=True)
+print('VGGT 점', len(P), f'(전체 · 3 화소마다면 {d}/fused_graph.npz 와 같은 수여야 함; vggt_full 은 44,760,027)', flush=True)
 ix = np.sort(rng.choice(len(P), min(maxv, len(P)), replace=False))
 np.savez_compressed(os.path.join(OUT, OUT_V), P=P[ix], C=C[ix], n_all=len(P), stride=STRIDE)
 del P, C, Ps, Cs

@@ -1,0 +1,1 @@
+from clib import *; z = np.load(sys.argv[1]); S = z['S']; st = float(sys.argv[2]); print(' '.join('%.1f:%.2f/%.1f' % (s, np.median(z['dfit'][(S >= s) & (S < s + st)]), np.median(z['qfit'][(S >= s) & (S < s + st)])) for s in np.arange(S[0], S[-1] - st, st)))

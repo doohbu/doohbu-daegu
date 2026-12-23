@@ -1,0 +1,6 @@
+"""진단: 잰 쪽 메시 점의 깊이 단면(0.25 m 칸 중앙값) 을 벽으로 삼으면 확인 쪽 메시 점과 얼마나 맞나. 그리고 그 단면과 사진 요철의 차"""
+from flib import *; k, pp = sys.argv[1:3]; P = load_poses(pp); A = pts(k, P, 'fit'); Bh = pts(k, P, 'held'); al = []
+for f, s in (('S', -1), ('N', 1)):
+    def pick(T): X, N, I, _ = T; m = (N[:, 1] * s > .9) & (X[:, 2] > 6) & (X[:, 2] < 42); return X[m, 0], X[m, 1] * s, I[m]
+    u, d, _ = pick(A); g0 = np.median(d); q = np.abs(d - g0) < 2.6; u, d = u[q], d[q]; b = np.floor((u + 42) / .25).astype(int).clip(0, 335); pr = np.array([np.median(d[b == j]) if (b == j).sum() > 80 else np.nan for j in range(336)]); u2, d2, i2 = pick(Bh); e = d2 - pr[np.floor((u2 + 42) / .25).astype(int).clip(0, 335)]; g = np.isfinite(e) & (np.abs(e) < 1.5); al.append(np.abs(e[g])); r = np.load(f'../work/rl_{k}_{f}.npz'); x = (np.arange(336) + .5) * .25 - 42; rd = np.interp(x if f == 'S' else -x, r['S'], np.where(r['qfit'] > .3, r['dfit'], np.nan)); v = (pr - rd)[np.isfinite(pr - rd)]; print(f, '메시 단면으로 H1 중앙 %.3f 90%% %.3f' % tuple(np.percentile(al[-1], [50, 90])), '| 메시 − 사진 요철 중앙 %+.2f |중앙| %.2f 90%% %.2f' % (np.median(v), np.median(abs(v)), np.percentile(abs(v), 90)))
+print('합 %.3f %.3f' % tuple(np.percentile(np.concatenate(al), [50, 90])))
