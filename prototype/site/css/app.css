@@ -65,6 +65,7 @@ button.text{background:none;border:0;padding:6px 4px;min-height:34px;color:var(-
 #finderInfo{font-size:14px;color:var(--sub);margin:16px 0 8px;line-height:1.5}#finderInfo.none{color:var(--warn)}
 #finderList{list-style:none;margin:0;padding:0;overflow:auto;display:grid;gap:7px}#finderList li{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:13px 15px;border:1px solid var(--line);border-radius:11px;background:var(--card);cursor:pointer}
 #finderList li:hover{background:#20405a}#finderList li[aria-selected=true]{border-color:var(--pri);background:var(--on)}#finderList b{font-size:17px}#finderList em{font-style:normal;font-size:14px;color:var(--pri);font-weight:650}#finderList span{grid-column:1/-1;font-size:14px;color:var(--sub);line-height:1.45}#finderList [aria-selected=true] :is(span,em){color:#d6ebf7}
+#finderList .later{background:none;border-style:dashed}#finderList .later em{color:var(--sub)}#finderList .later[aria-selected=true]{background:#1b3344}
 #btnFinderClose{align-self:center;margin-top:12px}
 
 @media(max-width:700px){

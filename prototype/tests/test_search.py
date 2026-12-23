@@ -57,9 +57,27 @@ def main(sites):
         pg.keyboard.press('Escape')
         R.add('연 단지가 없으면 닫히지 않음', pg.locator('#finder').is_visible(), 'ESC 를 눌러도 남는다')
 
+        # 낱말 순서 · '동' · 붙여 쓰기가 달라도 찾는가 (가상의 이름으로 찾기 함수만 잰다)
+        fake = [['1', '가온동 하늘 마루', '한밭광역시 은하구 가온동'], ['2', '하늘마루', '달빛시 가온구 바다동'], ['3', '별빛성1단지', '한밭광역시 은하구 노을동'],
+                ['4', '별빛성2단지', '한밭광역시 은하구 노을동'], ['5', '한밭별빛2차구름타운', '한밭광역시 은하구 솔동'], ['6', '한밭별빛2차무지개아파트', '한밭광역시 은하구 솔동']]
+        asks = [('가온하늘마루', '1'), ('하늘마루 가온동', '1'), ('하늘마루가온', '1'), ('가온동 마루 하늘', '1'), ('달빛시 하늘마루', '2'), ('별빛성 2단지', '4'),
+                ('노을동 별빛성', '3'), ('별빛2차 무지개', '6'), ('한밭별빛2차무지개아파트', '6'), ('ㅂㅂㅅ', '3'), ('한밭 은하구 솔동 무지개', '6')]
+        got = pg.evaluate("async([L,Q])=>{const m=await import('./js/search.js');return Q.map(([q])=>m.findComplexes(L.map(([id,name,address])=>({id,name,address,site:null})),q).map(c=>c.id));}", [fake, asks])
+        wrong = [(q, want, g) for (q, want), g in zip(asks, got) if not g or g[0] != want]
+        R.add('낱말 순서 · 붙여 쓰기', not wrong, f'{len(asks) - len(wrong)}/{len(asks)} 첫째 후보 {wrong}')
+        if sites and (sites / 'queries.json').is_file():        # 저장소 밖의 시험 단지: [{q, id}]
+            pg.wait_for_function("async()=>true")
+            pg.wait_for_timeout(1500)
+            rank = {}
+            for x in json.loads((sites / 'queries.json').read_text(encoding='utf-8')):
+                pg.fill('#finderInput', x['q'])
+                ids = [] if '찾지 못' in pg.inner_text('#finderInfo') else [e['id'] for e in names(pg)]
+                rank[x['q']] = ids.index(x['id']) + 1 if x['id'] in ids else 0
+            R.add('시험 단지가 5번째 안', all(0 < v <= 5 for v in rank.values()), str(rank))
+
         pg.fill('#finderInput', '없는단지이름')
         info = pg.inner_text('#finderInfo')
-        R.add('C3 없는 이름', '준비되지 않았습니다' in info and len(names(pg)) == len(catalog), info)
+        R.add('C3 없는 이름', '찾지 못했습니다' in info and len(names(pg)) == len(catalog), info)
         pg.press('#finderInput', 'Enter')
         R.add('없는 이름에서 엔터', '?site=' not in pg.url, '아무 단지도 열지 않는다')
 
@@ -70,7 +88,7 @@ def main(sites):
             miss = []
             for q in tries:
                 pg.fill('#finderInput', q)
-                got = [] if '준비되지' in pg.inner_text('#finderInfo') else [e['id'] for e in names(pg)][:5]
+                got = [] if '찾지 못' in pg.inner_text('#finderInfo') else [e['id'] for e in names(pg)][:5]
                 if c['id'] not in got:
                     miss.append(q)
             R.add(f"찾기 · {c['name']}", not miss, f'{len(tries)}가지로 넣어 5번째 안 {len(tries) - len(miss)}번' + (f', 못 찾음 {miss}' if miss else ''))

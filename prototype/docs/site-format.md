@@ -13,6 +13,10 @@
 {"format": "light-catalog", "version": 1, "complexes": [
   {"id": "example", "name": "예제 단지", "aliases": ["연습용 단지"], "address": "가상의 단지", "dongs": 3, "site": "example/site.json", "note": "연습용"}]}
 ```
+`kapt` (K-apt 단지 번호) 가 있으면 이름 목록의 같은 단지와 합친다.
+
+**이름 목록** `sites/index.json` 이 있으면 아직 모델이 없는 단지도 후보에 보인다. `scripts/build_index.py` 가 K-apt 단지 목록으로 만든다: `{"format":"light-index","version":1,"rows":[[번호, 이름, 주소, 동 수 또는 null]]}`.
+
 `dongs` 는 그 자료를 열면 보이는 동 수, `site` 는 목록 파일에서 본 건물 자료의 경로다. 실제 단지에서 나온 자료와 그 목록은 저장소에 넣지 않는다.
 
 ## 좌표

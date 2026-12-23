@@ -29,17 +29,59 @@ export async function loadCatalogs(paths){
   }
   return all;
 }
-/** 낱말이 모두 이름 · 다른 이름 · 주소 어딘가에 있어야 후보다. 이름에 가깝게 맞을수록 앞에 온다. */
+/** 이름 목록 (index.json, 아직 모델이 없는 단지까지). 준비된 단지와 같은 번호 (kapt) 는 그 단지의 다른 이름으로 합친다. */
+export async function loadIndex(path,ready){
+  const r=await fetch(new URL(path,location.href),{cache:'no-cache'});
+  if(r.status===404)return [];
+  if(!r.ok)throw new Error(`전국 단지 목록을 읽지 못했습니다 (HTTP ${r.status}).`);
+  const data=await r.json();
+  if(data?.format!=='light-index'||data.version!==1||!Array.isArray(data.rows))throw new Error('전국 단지 목록의 형식이 다릅니다.');
+  const known=new Map(ready.filter(c=>c.kapt).map(c=>[c.kapt,c])),out=[];
+  for(const [id,name,address,dongs] of data.rows){
+    const c=known.get(id);
+    if(c){c.aliases=[...(c.aliases||[]),name];delete c.keys;}else out.push({id,name,address,dongs:dongs??null,site:null});
+  }
+  return out;
+}
+const bare=w=>w.length>2?w.replace(/동$/,''):w;                       // '월성동' 과 '월성' 을 같게 본다
+const REGION=/(특별자치시|특별자치도|특별시|광역시)$/;
+function keysOf(c){
+  if(c.keys)return c.keys;
+  const names=[c.name,...(c.aliases||[])].map(plain),place=c.address.split(/\s+/).map(w=>plain(w.replace(REGION,''))).filter(Boolean);
+  const words=[...new Set([c.name,...(c.aliases||[])].flatMap(n=>n.split(/[^0-9A-Za-z가-힣]+/)).map(w=>bare(plain(w))).filter(w=>w.length>1))];
+  return c.keys={names,place,words,text:names.join('|')+'|'+place.join('|')};
+}
+/** 붙여 쓴 검색어를 단지의 낱말로 남김없이 덮을 수 있는가 (낱말 순서가 달라도 된다). 이름의 낱말이 하나는 있어야 한다. */
+function covered(whole,k){
+  let rest=whole,named=false;
+  for(const w of [...k.words,...k.place.flatMap(p=>[p,bare(p)])].sort((a,b)=>b.length-a.length)){
+    const i=rest.indexOf(w);if(i<0)continue;
+    rest=rest.slice(0,i)+'|'+rest.slice(i+w.length);named||=k.words.includes(w);
+  }
+  if(named&&/^(동|\|)*$/.test(rest))return true;
+  // 이름 자체가 붙어 있는 단지: 검색어를 둘로 갈라 둘 다 있으면 순서만 바뀐 것으로 본다
+  for(let i=2;i<=whole.length-2;i++){const a=whole.slice(0,i),b=whole.slice(i);if(k.names.some(n=>n.includes(a)&&n.includes(b)))return true;}
+  return false;
+}
+/** 이름에 가깝게 맞을수록, 같으면 열 수 있는 단지가 앞에 온다. 낱말은 이름 · 다른 이름 · 주소 어디에 있어도 되고 순서는 보지 않는다. */
 export function findComplexes(list,query){
-  const words=String(query).split(/\s+/).map(plain).filter(Boolean),whole=plain(query);
+  const words=String(query).split(/\s+/).map(w=>plain(w.replace(REGION,''))).filter(Boolean),whole=words.join('');
   if(!whole)return [];
-  const out=[];
+  const cho=/^[ㄱ-ㅎ]{2,}$/.test(whole),out=[];
   list.forEach((c,order)=>{
-    const names=[c.name,...(c.aliases||[])].map(plain),place=plain(c.address),text=names.join('|')+'|'+place;
-    const all=text+'|'+names.map(n=>place+n).join('|'),cho=/^[ㄱ-ㅎ]+$/.test(whole)&&names.some(n=>initials(n).includes(whole));
-    if(!cho&&!all.includes(whole)&&!words.every(w=>text.includes(w)))return;
-    const score=names[0]===whole?0:names.includes(whole)?1:names.some(n=>n.startsWith(whole))?2:names.some(n=>n.includes(whole))?3:words.some(w=>names.some(n=>n.includes(w)))?4:5;
-    out.push({c,score,order});
+    const k=keysOf(c),inName=w=>k.names.some(n=>n.includes(w)||n.includes(bare(w)));
+    let score;
+    if(cho)score=k.names.some(n=>initials(n).includes(whole))?3:9;
+    else if(k.names[0]===whole)score=0;
+    else if(k.names.includes(whole))score=1;
+    else if(k.names.some(n=>n.startsWith(whole)))score=2;
+    else if(k.names.some(n=>n.includes(whole)))score=3;
+    else if(words.every(w=>k.text.includes(w)||k.text.includes(bare(w)))){
+      const hit=words.filter(inName);score=!hit.length?6:k.names.some(n=>hit.includes(n))?1.5:4;   // 동네만 맞으면 맨 뒤
+      if(words.some(w=>!k.text.includes(w)))score+=3;            // '가온동' 이 '가온구' 에 맞은 것처럼 '동' 을 떼야 맞는 낱말
+    }else if(covered(whole,k))score=4.5;
+    else return;
+    if(score<9)out.push({c,score,order,extra:Math.min(...k.names.map(n=>Math.abs(n.length-whole.length)))});
   });
-  return out.sort((a,b)=>a.score-b.score||a.order-b.order).map(e=>e.c);
+  return out.sort((a,b)=>a.score-b.score||!a.c.site-!b.c.site||a.extra-b.extra||a.order-b.order).map(e=>e.c);
 }

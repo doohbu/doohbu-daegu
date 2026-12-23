@@ -4,7 +4,7 @@ import { snapStripEnd, washDirection, floodDirection, panToward, surfacePoint, d
 import { TOLERANCE, penetration, pointInside, unsupportedOnWall, outsideRoof, nearestWall, anchorOf, anchorToWorld } from './geometry.js';
 import { readSite, heightLabel, heightSummary, countDongs } from './site.js';
 import { loadGLB } from './glb.js';
-import { loadCatalogs, findComplexes } from './search.js';
+import { loadCatalogs, loadIndex, findComplexes } from './search.js';
 
 const $ = (id) => document.getElementById(id);
 const canvasHost = $('viewport');
@@ -629,20 +629,22 @@ function loop(){requestAnimationFrame(loop);if(flight)fly();controls.update();if
 }
 loop();
 // ---- 단지 찾기 ----
-let complexes=null,choices=[],choice=0;
+let complexes=null,everywhere=[],choices=[],choice=0;
+const SHOW=30;
 function openComplex(c){
+  if(!c.site){finderNote(`‘${c.name}’은(는) 찾았지만 아직 3D 모델이 없습니다.`,true);return;}
   if(installed.length&&!confirm(`단 조명 ${installed.length}개는 저장하지 않으면 사라집니다. 다른 단지를 열까요?`))return;
   const u=new URL(location.href),path=new URL(c.site);u.hash='';u.search='';u.searchParams.set('site',path.pathname);location.href=u.href;
 }
+function finderNote(text,none=false){$('finderInfo').textContent=text;$('finderInfo').classList.toggle('none',none);}
 function drawChoices(){
-  const text=$('finderInput').value.trim(),found=text?findComplexes(complexes,text):[],list=$('finderList');
-  choices=found.length?found:complexes;choice=0;
-  $('finderInfo').textContent=!complexes.length?'열 수 있는 단지가 없습니다. 단지 목록을 확인해 주세요.':!text?'지금 열 수 있는 단지':found.length?`찾은 단지 ${found.length}곳`:`‘${text}’은(는) 아직 준비되지 않았습니다. 지금은 아래 단지를 열 수 있습니다.`;
-  $('finderInfo').classList.toggle('none',!!text&&!found.length);
+  const text=$('finderInput').value.trim(),found=text?findComplexes([...complexes,...everywhere],text):[],list=$('finderList');
+  choices=found.length?found.slice(0,SHOW):complexes;choice=0;
+  finderNote(!complexes.length?'열 수 있는 단지가 없습니다. 단지 목록을 확인해 주세요.':!text?'지금 열 수 있는 단지':found.length>SHOW?`${found.length.toLocaleString()}곳 가운데 ${SHOW}곳입니다. 동네 이름을 함께 넣어 보세요.`:found.length?`찾은 단지 ${found.length}곳`:`‘${text}’을(를) 찾지 못했습니다. 지금은 아래 단지를 열 수 있습니다.`,!!text&&!found.length);
   list.replaceChildren(...choices.map((c,i)=>{
     const li=document.createElement('li'),name=document.createElement('b'),where=document.createElement('span'),size=document.createElement('em');
-    li.id=`choice${i}`;li.setAttribute('role','option');li.dataset.id=c.id;name.textContent=c.name;
-    where.textContent=[c.address,c.note].filter(Boolean).join(' · ');size.textContent=c.dongs!=null?`${c.dongs.toLocaleString()}개 동`:'동 수 모름';
+    li.id=`choice${i}`;li.setAttribute('role','option');li.dataset.id=c.id;name.textContent=c.name;if(!c.site)li.className='later';
+    where.textContent=[c.address,c.site?c.note:'아직 3D 모델 없음'].filter(Boolean).join(' · ');size.textContent=c.dongs!=null?`${c.dongs.toLocaleString()}개 동`:'동 수 모름';
     li.append(name,size,where);li.onclick=()=>openComplex(c);return li;
   }));
   markChoice(text&&found.length?0:-1);
@@ -656,7 +658,9 @@ async function openFinder(){
   if(complexes){drawChoices();return;}
   $('finderInfo').textContent='단지 목록을 불러오는 중입니다.';
   try{complexes=await loadCatalogs(['./sites/catalog.json','./data/catalog.json']);drawChoices();}
-  catch(err){console.error(err);$('finderInfo').textContent=err.message;$('finderInfo').classList.add('none');}
+  catch(err){console.error(err);finderNote(err.message,true);return;}
+  // 전국 이름은 뒤이어 읽는다. 못 읽어도 준비된 단지는 열 수 있다
+  try{everywhere=await loadIndex('./sites/index.json',complexes);if(everywhere.length&&$('finderInput').value.trim())drawChoices();}catch(err){console.warn(err);}
 }
 $('finderInput').oninput=()=>{if(complexes)drawChoices();};
 $('finderInput').onkeydown=e=>{
