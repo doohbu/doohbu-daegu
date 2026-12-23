@@ -4,6 +4,7 @@ import { snapStripEnd, washDirection, floodDirection, panToward, surfacePoint, d
 import { TOLERANCE, penetration, pointInside, unsupportedOnWall, outsideRoof, nearestWall, anchorOf, anchorToWorld } from './geometry.js';
 import { readSite, heightLabel, heightSummary, countDongs } from './site.js';
 import { loadGLB } from './glb.js';
+import { dress, shine, setNightLight } from './night.js';
 import { loadCatalogs, loadIndex, findComplexes } from './search.js';
 
 const $ = (id) => document.getElementById(id);
@@ -13,7 +14,13 @@ const TONES = { '3000K':'#ffb46b', '6500K':'#fff9fd' };
 const TONE_NAMES = { '3000K':'전구색 3000K', '6500K':'하얀색 6500K', rgb:'다른 색' };
 const KIND_NAMES = { line:'라인조명', indirect:'간접조명', flood:'투광기' };
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x07121d);
+/** 위에서 아래로 번지는 하늘 */
+function sky(...colors){
+  const c=document.createElement('canvas');c.width=2;c.height=256;const g=c.getContext('2d'),f=g.createLinearGradient(0,0,0,256);
+  colors.forEach((k,i)=>f.addColorStop(i/(colors.length-1),k));g.fillStyle=f;g.fillRect(0,0,2,256);
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;
+}
+const SKY={night:sky('#030812','#0a1730','#22314d','#22314d'),day:sky('#8fc3ea','#c9e3f3','#dcebf4')};
 scene.fog = new THREE.FogExp2(0x07121d, 0.00065);
 const camera = new THREE.PerspectiveCamera(55, 1, 0.25, 12000);
 camera.position.set(360, 390, 530);
@@ -40,9 +47,6 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000,3000), new THREE.Mesh
 ground.rotation.x=-Math.PI/2;
 ground.position.y=-0.15;
 scene.add(ground);
-const grid = new THREE.GridHelper(1000, 40, 0x41656e, 0x27464b);
-grid.position.y=-0.11;
-scene.add(grid);
 // 클릭을 판정하는 면 (윤곽의 벽 + 지붕) 과 보이는 모델을 나눈다. buildingMesh 는 판정용이고 화면에 그리지 않는다.
 let buildingMesh=null;
 let pickFaces=[];            // 삼각형 번호 → {record, wall} (지붕은 wall = null)
@@ -138,8 +142,9 @@ function buildingFaces(records,faces=null){
   g.computeBoundingSphere();
   return g;
 }
+const boxMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,metalness:.03,side:THREE.DoubleSide});
 function boxModel(records){
-  if(records.length)modelGroup.add(new THREE.Mesh(buildingFaces(records),new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,metalness:.03,side:THREE.DoubleSide})));
+  for(const b of records){const m=new THREE.Mesh(buildingFaces([b]),boxMaterial);m.userData.buildingId=b.id;dress(m,b);modelGroup.add(m);}
 }
 function makeBuildings(data){
   buildingRecords=data.buildings;pickFaces=[];
@@ -160,10 +165,10 @@ async function loadModels(data,base,progress){
         const k=b.height/(b.mesh.height||b.height);
         g.scale.y=k;g.position.y=b.base_y-(b.mesh.base_y??b.base_y)*k;g.userData.buildingId=b.id;
       }
-      (b?modelGroup:sceneryGroup).add(g);
+      dress(g,b||null);(b?modelGroup:sceneryGroup).add(g);
     }catch(err){console.warn(err);failed.push(job.path);if(job.record)boxModel([job.record]);}
   }
-  modelGroup.updateMatrixWorld(true);sceneryGroup.updateMatrixWorld(true);
+  modelGroup.updateMatrixWorld(true);sceneryGroup.updateMatrixWorld(true);relight();
   return failed;
 }
 function makeRoads(data){
@@ -217,52 +222,17 @@ function makeCylinder(a,b,r,color,opacity=1){const d=new THREE.Vector3().subVect
   return mesh;
 }
 function newMarker(point,normal=new THREE.Vector3(0,1,0)){const m=new THREE.Mesh(new THREE.SphereGeometry(Math.min(.42,.006*camera.position.distanceTo(point)),12,8),new THREE.MeshBasicMaterial({color:0xffdd80,depthTest:false}));m.position.copy(point).addScaledVector(normal,.25);markerGroup.add(m);}
-function addSpot(parent,source,target,color,intensity,angle){
-  const a=source.clone(),b=target.clone(),diff=b.clone().sub(a),d=diff.length();
-  if(d<0.5)return;
-  // 시각화용 원뿔 (실제 광학 시뮬레이션 아님)
+function addBeam(parent,source,target,color,angle){
+  const d=source.distanceTo(target);
+  // 빛줄기를 보이는 원뿔 (실제 광학 시뮬레이션 아님). 벽에 닿는 빛은 night.js 가 셈한다
   const coneRadius=Math.tan(THREE.MathUtils.degToRad(angle/2))*d;
-  const beam=new THREE.Mesh(new THREE.ConeGeometry(coneRadius,d,20,1,true),new THREE.MeshBasicMaterial({color,transparent:true,opacity:0.065,depthWrite:false,side:THREE.DoubleSide}));
-  beam.position.copy(a).add(b).multiplyScalar(.5);
-  beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),a.clone().sub(b).normalize());
+  const beam=new THREE.Mesh(new THREE.ConeGeometry(coneRadius,d,20,1,true),new THREE.ShaderMaterial({
+    uniforms:{uColor:{value:color.clone().convertLinearToSRGB()}},transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,
+    vertexShader:'varying float vFar;varying vec3 vN,vE;void main(){vFar=1.-uv.y;vec4 p=modelViewMatrix*vec4(position,1.);vN=normalMatrix*normal;vE=-p.xyz;gl_Position=projectionMatrix*p;}',
+    fragmentShader:'varying float vFar;varying vec3 vN,vE;uniform vec3 uColor;void main(){float edge=pow(abs(dot(normalize(vN),normalize(vE))),1.5);gl_FragColor=vec4(uColor,.22*edge*pow(1.-vFar,2.2));}'}));
+  beam.position.copy(source).add(target).multiplyScalar(.5);
+  beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),source.clone().sub(target).normalize());
   parent.add(beam);
-  // 동적 광원은 성능을 위해 최대 12개만 사용
-  if(scene.userData.spotCount<12){
-    const spot=new THREE.SpotLight(color,Math.max(.1,intensity)*15,Math.min(100,Math.max(20,d*1.4)),THREE.MathUtils.degToRad(angle/2),.6,1.5);
-    spot.position.copy(a);spot.target.position.copy(b);
-    parent.add(spot,spot.target);scene.userData.spotCount++;
-  }
-}
-function addIndirectWash(parent,a,b,normal,target,color,intensity){
-  const n=worldNormal(array3(normal));
-  const direction=v3(washDirection(array3(a),array3(b),array3(target),array3(n)));
-  // Continuous full-length facade wash, fading away from the installed strip.
-  const reach=THREE.MathUtils.clamp(5+intensity*.85,6,13);
-  const farA=a.clone().addScaledVector(direction,reach);
-  const farB=b.clone().addScaledVector(direction,reach);
-  for(const [i,gain] of [0.35,1.0].entries()){
-    const depth= i===0?.035:.055;
-    const pts=[a.clone().addScaledVector(n,depth),b.clone().addScaledVector(n,depth),farB.clone().addScaledVector(n,depth),farA.clone().addScaledVector(n,depth)];
-    const geo=new THREE.BufferGeometry();
-    geo.setAttribute('position',new THREE.Float32BufferAttribute(pts.flatMap(p=>[p.x,p.y,p.z]),3));
-    geo.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,1,1,0,1],2));
-    geo.setIndex([0,1,2,0,2,3]);geo.computeVertexNormals();
-    const mat=new THREE.ShaderMaterial({
-      uniforms:{uColor:{value:color.clone().convertLinearToSRGB()},uStrength:{value:(.23+intensity*.012)*gain}},
-      vertexShader:`varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-      fragmentShader:`varying vec2 vUv; uniform vec3 uColor; uniform float uStrength;void main(){float fade=pow(1.0-vUv.y,1.9);float xedge=smoothstep(0.0,0.025,vUv.x)*(1.0-smoothstep(0.975,1.0,vUv.x));gl_FragColor=vec4(uColor,uStrength*fade*xedge);}`,
-      transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide
-    });
-    parent.add(new THREE.Mesh(geo,mat));
-  }
-  // Real local light sources spread over the ENTIRE bar (bounded for performance).
-  const span=a.distanceTo(b);
-  const requested=Math.max(2,Math.min(8,Math.ceil(span/3)+1));
-  for(let i=0;i<requested&&scene.userData.localCount<18;i++){
-    const pos=a.clone().lerp(b,(i+.5)/requested).addScaledVector(n,.18);
-    const lamp=new THREE.PointLight(color,intensity*2.5,7,2);
-    lamp.position.copy(pos);parent.add(lamp);scene.userData.localCount++;
-  }
 }
 function createVisual(entry){
   const parent=new THREE.Group();parent.userData.entryId=entry.id;
@@ -276,17 +246,16 @@ function createVisual(entry){
     // Fixture radius is in real-world meters (V1 had a 0.5 m radius).
     const r=entry.type==='line'?.045:.075;
     const tube=makeCylinder(a,b,r,c);if(tube)parent.add(tube);
-    const halo=makeCylinder(a,b,r*2.7,c,.18);if(halo)parent.add(halo);
-    if(entry.type==='indirect'&&p[2])addIndirectWash(parent,a,b,n,p[2],c,entry.intensity);
+    const halo=makeCylinder(a,b,r*2.7,c,.18);if(halo){halo.material.side=THREE.BackSide;parent.add(halo);}   // 뒤쪽 면만 그려 관의 색을 덮지 않는다
     labelAt=a.clone().add(b).multiplyScalar(.5);
   }else if(entry.type==='flood'){
     const src=offsetPoint(p[0],n,gap+.16);
     const elevation=Number.isFinite(entry.elevation)?entry.elevation:40;
     const dir=v3(floodDirection(entry.front,entry.pan,elevation));
     const dst=src.clone().addScaledVector(dir,34);
-    const fixture=new THREE.Mesh(new THREE.SphereGeometry(.5,12,10),new THREE.MeshBasicMaterial({color:c,toneMapped:false}));
+    const fixture=new THREE.Mesh(new THREE.SphereGeometry(.28,12,10),new THREE.MeshBasicMaterial({color:c,toneMapped:false}));
     fixture.position.copy(src);parent.add(fixture);
-    addSpot(parent,src,dst,c,entry.intensity,entry.angle||45);
+    addBeam(parent,src,dst,c,entry.angle||45);
     labelAt=src;
   }
   lightGroup.add(parent);
@@ -297,11 +266,22 @@ function createVisual(entry){
   return {group:parent,label,at:labelAt};
 }
 function disposeEntry(e){if(!e.visual)return;lightGroup.remove(e.visual.group);disposeObject(e.visual.group);e.visual.label.remove();e.visual=null;}
+/** 단 조명이 벽과 땅에 내는 빛 */
+function lampOf(e){
+  const n=array3(entryNormal(e)),gap=THREE.MathUtils.clamp(e.offset??.18,.08,.5),color=new THREE.Color(e.color),base={kind:e.type,normal:n,color,buildingId:e.buildingId};
+  if(e.type==='flood'){
+    const a=surfacePoint(e.points[0],n,gap+.16);
+    return {...base,a,b:a,dir:floodDirection(e.front,e.pan,e.elevation),cos:Math.cos(THREE.MathUtils.degToRad((e.angle||45)/2)),power:e.intensity*1.6};
+  }
+  const [a,b]=e.points.slice(0,2).map(p=>surfacePoint(p,n,gap));
+  if(e.type==='line')return {...base,a,b,power:e.intensity*.38};
+  return {...base,a,b,dir:washDirection(a,b,e.points[2],n),reach:THREE.MathUtils.clamp(5+e.intensity*.85,6,13),power:e.intensity*.5};
+}
+function relight(){shine([...modelGroup.children,...sceneryGroup.children,ground],installed.map(lampOf));}
 function rebuildEntries(){
   for(const e of installed)disposeEntry(e);
-  scene.userData.spotCount=0;scene.userData.localCount=0;
   for(const e of installed){e.visual=createVisual(e);e.warning=checkEntry(e).warning||'';}
-  refreshList();
+  relight();refreshList();
 }
 function refreshList(){
   const sum={line:[0,0],indirect:[0,0],flood:[0,0]};
@@ -579,7 +559,35 @@ $('fileImport').onchange=async e=>{const file=e.target.files?.[0];if(!file)retur
     setStatus([`조명 ${parsed.length}개를 불러왔어요.`,...notes].join(' '),warned?'bad':'done');
   }catch(err){setStatus('이 파일은 열 수 없어요. '+err.message,'bad');}finally{e.target.value='';}
 };
-function setNight(value){night=value;scene.background.set(value?0x07121d:0xc9e3f3);scene.fog.color.set(value?0x07121d:0xc9e3f3);ambient.intensity=value?1.4:2.6;sun.intensity=value?0.35:2.3;renderer.toneMappingExposure=value?1.65:1.15;grid.visible=value; $('btnDay').classList.toggle('active',!value);$('btnNight').classList.toggle('active',value);}
+function setNight(value){
+  night=value;setNightLight(value);scene.background=value?SKY.night:SKY.day;scene.fog.color.set(value?0x101d33:0xc9e3f3);
+  ground.material.color.set(value?0x66707c:0x203c34);ambient.color.set(value?0x8fa9d8:0xa4cfff);ambient.groundColor.set(value?0x1a1c22:0x203444);
+  ambient.intensity=value?.32:2.6;sun.color.set(value?0xa9c0ff:0xffedd3);sun.intensity=value?.12:2.3;renderer.toneMappingExposure=value?1.3:1.15;
+  $('btnDay').classList.toggle('active',!value);$('btnNight').classList.toggle('active',value);
+}
+// ---- 밤 그림 저장: 지금 보는 쪽을 밤으로 다시 그려 한 장으로 내려받는다 ----
+async function savePicture(){
+  if(!dataLoaded)return;
+  const wasNight=night,btn=$('btnPicture');btn.disabled=true;hidePreview();
+  const aspect=THREE.MathUtils.clamp(camera.aspect,1,2.4),w=touch.matches?1920:2560,h=Math.round(w/aspect/2)*2,ratio=renderer.getPixelRatio(),out=document.createElement('canvas');out.width=w;out.height=h;
+  try{
+    setNight(true);markerGroup.visible=false;renderer.setPixelRatio(1);renderer.setSize(w,h,false);camera.aspect=aspect;camera.updateProjectionMatrix();
+    renderer.render(scene,camera);const g=out.getContext('2d');g.drawImage(renderer.domElement,0,0,w,h);
+    const k=w/1920,pad=26*k,bar=92*k,font=(size,weight)=>`${weight} ${size*k}px Pretendard,'Apple SD Gothic Neo','Noto Sans KR',system-ui,sans-serif`;
+    g.fillStyle='#07121ccc';g.fillRect(0,h-bar,w,bar);g.textBaseline='middle';g.fillStyle='#eef5fa';g.font=font(30,700);g.fillText(site.name,pad,h-bar*.64,w*.5);
+    g.font=font(19,400);g.fillStyle='#b3c5d2';g.fillText(site.attribution||'',pad,h-bar*.25,w*.6);
+    g.textAlign='right';g.fillStyle='#ffd08a';g.font=font(28,700);g.fillText(site.real?'추정 모델':'가상 건물',w-pad,h-bar*.64);
+    g.font=font(19,400);g.fillText(`건물 크기와 빛은 실제와 다를 수 있습니다${site.internal?' · 내부 전용':''}`,w-pad,h-bar*.25);
+  }finally{
+    markerGroup.visible=true;renderer.setPixelRatio(ratio);resize();setNight(wasNight);renderer.render(scene,camera);btn.disabled=false;
+  }
+  const blob=await new Promise(ok=>out.toBlob(ok,'image/png'));
+  if(!blob){setStatus('그림을 만들지 못했어요. 다른 창을 닫고 다시 눌러 주세요.','bad');return;}
+  const d=new Date(),two=v=>String(v).padStart(2,'0'),a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=`${site.name.replace(/[\\/:*?"<>|]+/g,' ').trim()}-밤-${d.getFullYear()}${two(d.getMonth()+1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  setStatus(`밤 그림을 내려받았어요 (${w} × ${h}).`,'done');
+}
+$('btnPicture').onclick=()=>savePicture().catch(err=>{console.error(err);setStatus('그림을 만들지 못했어요. 다시 눌러 주세요.','bad');});
 $('btnDay').onclick=()=>setNight(false);$('btnNight').onclick=()=>setNight(true);
 $('btnHome').onclick=goHome;
 $('btnCancel').onclick=clearPending;
@@ -678,7 +686,7 @@ async function watchFacade(url){
       const next=readSite(await (await fetch(url,{cache:'no-store'})).json()),old=[...modelGroup.children];
       const failed=await loadModels({buildings:next.buildings,scenery:[]},url,()=>{});
       if(failed.length){for(const g of modelGroup.children.filter(g=>!old.includes(g))){modelGroup.remove(g);disposeObject(g);}facadeNote('외벽 사진을 불러오지 못했습니다. 새로고침해 주세요.');return;}
-      for(const g of old){modelGroup.remove(g);disposeObject(g);}
+      for(const g of old){modelGroup.remove(g);g.userData.night?.free();disposeObject(g);}
       facadeNote(s.text,true);setTimeout(()=>facadeNote(''),6000);return;
     }
     if(!s||s.state==='none'||s.state==='failed'){facadeNote(s?.text||'');if(s)setTimeout(()=>facadeNote(''),8000);return;}
@@ -738,12 +746,12 @@ async function init(){
     if(!response.ok)throw new Error(`HTTP ${response.status}`);
     site=readSite(await response.json());
     if(!site.old){
-      ground.position.y=site.ground_y;grid.position.y=site.ground_y+.04;
+      ground.position.y=site.ground_y;
       const b=site.buildings.map(e=>e.bounds),x0=Math.min(...b.map(e=>e[0])),z0=Math.min(...b.map(e=>e[1])),x1=Math.max(...b.map(e=>e[2])),z1=Math.max(...b.map(e=>e[3]));
       const cx=(x0+x1)/2,cz=(z0+z1)/2,r=Math.max(40,Math.hypot(x1-x0,z1-z0)/2),y=site.buildings.reduce((s,e)=>s+e.base_y+e.height/2,0)/site.buildings.length;
       home={position:[cx+r*.95,y+r*1.05,cz+r*1.35],target:[cx+r*.2,y-r*.1,cz]};goHome();
     }
-    makeBuildings(site);makeRoads(site);
+    dress(ground);ground.userData.night.floorY=ground.position.y;makeBuildings(site);makeRoads(site);
     window.__hanaDataSource=site.source;
     if(site.attribution)$('attribution').textContent=site.attribution;
     const failed=await loadModels(site,url,(i,n)=>banner(`건물 모델을 불러오는 중… ${i}/${n}`));

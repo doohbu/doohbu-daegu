@@ -49,6 +49,7 @@ button.text{background:none;border:0;padding:6px 4px;min-height:34px;color:var(-
 .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 6px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.metrics small{display:block;color:var(--sub);font-size:12px}.metrics b{color:var(--pri)}.metrics strong{display:block;font-size:15px;margin-top:2px;font-variant-numeric:tabular-nums}
 .caution{grid-column:1/-1;font-size:13px;color:var(--warn);line-height:1.5}
 .files{position:sticky;bottom:0;display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:18px -16px 0;padding:11px 16px 14px;background:var(--panel);border-top:1px solid var(--line)}
+.files .main{grid-column:1/-1;background:#0b6fa3;border-color:var(--pri);font-weight:700}.files .main:hover{background:#0e86c4}
 #selected{padding-bottom:18px}#selected h2{margin-top:4px;font-size:18px}
 
 /* 아래쪽 */

@@ -20,7 +20,7 @@ def main():
     os.nice(10)
     if hasattr(os, 'sched_setaffinity'):
         os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:6])
-    jobs = [['test_requirements.py', '--part', p] for p in ('뚫림', '벽', '화면')] + [['test_site.py'], ['test_search.py'], ['test_collect.py']]
+    jobs = [['test_requirements.py', '--part', p] for p in ('뚫림', '벽', '화면')] + [['test_site.py'], ['test_search.py'], ['test_collect.py'], ['test_night.py']]
     if o.site_dir:
         jobs += [['test_site.py', '--site-dir', o.site_dir, '--part', p] for p in ('모델', '설치', *(['그림'] if o.shots else []))]
     run = []
