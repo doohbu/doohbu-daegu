@@ -1,10 +1,12 @@
-# HANA LIGHT SIMULATOR — Private V1
+# HANA LIGHT SIMULATOR — 개발 메모
+
+소개와 켜는 법은 [저장소 첫 화면](../README.md)에 있다.
 
 This is an independent demo project, not a modified SMASH CAU source tree.
 It uses OSM buildings/roads around Daegu Station, and a local copy of Three.js installed with npm.
 
-## Setup in your private Codespace
-1. In Terminal create a private development branch: `git switch -c lighting-dev` (or `git switch lighting-dev`).
+## Codespaces 에서 처음 준비할 때
+1. In Terminal create a development branch: `git switch -c lighting-dev` (or `git switch lighting-dev`).
 2. Copy the unzipped project content into the repo root; preserve your own LICENSE if any.
 3. Run `bash setup.sh`. This installs Three.js and fetches OSM building/road outlines.
 4. Run `python3 -m http.server 8000 --bind 0.0.0.0 -d site` if server isn't running already.
@@ -39,7 +41,8 @@ It uses OSM buildings/roads around Daegu Station, and a local copy of Three.js i
 ## Security
 - Codespaces is cloud-hosted, **not an offline private LAN**.
 - Codespaces private port means authenticated-only, NOT zero external processing.
-- Do not enable public ports or GitHub Pages. Keep repo Private.
+- 저장소는 공개다. 키, 받은 공공 자료, 거리 사진, 실제 단지로 만든 모델을 커밋하지 않는다.
+- 앱 서버는 이 컴퓨터나 내부망 주소에만 연다.
 - Running `setup.sh` downloads `three` from npm and **public OSM data** from Overpass into the Codespace. Browser does not contact them at runtime.
 - Do not upload proprietary or customer data if your policy disallows cloud services.
 
