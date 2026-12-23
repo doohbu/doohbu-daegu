@@ -81,9 +81,12 @@ export function readSite(d){
   return site;
 }
 /** 배너에 쓰는 높이 출처 요약. 예: '높이 202채 모두 추정' */
+/** 동 수. 한 동을 몸체와 계단탑처럼 나눠 적은 자료는 source_ids.dong 이 같으면 한 동으로 센다. */
+const dongs=site=>[...new Map(site.buildings.map(b=>[b.source_ids?.dong??b.id,b])).values()];
+export const countDongs=site=>dongs(site).length;
 export function heightSummary(site){
-  const n={};
-  for(const b of site.buildings){const k=KINDS[b.height_source?.kind]||KINDS.unknown;n[k]=(n[k]||0)+1;}
+  const n={},all=dongs(site);
+  for(const b of all){const k=KINDS[b.height_source?.kind]||KINDS.unknown;n[k]=(n[k]||0)+1;}
   const keys=Object.keys(n);
-  return keys.length===1?`높이는 ${site.buildings.length}채 모두 ${keys[0]}`:'높이: '+keys.map(k=>`${k} ${n[k]}채`).join(' · ');
+  return keys.length===1?all.length===1?`높이는 ${keys[0]}`:`높이는 ${all.length}채 모두 ${keys[0]}`:'높이: '+keys.map(k=>`${k} ${n[k]}채`).join(' · ');
 }

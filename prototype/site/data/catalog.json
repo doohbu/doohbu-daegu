@@ -1,0 +1,29 @@
+{
+ "format": "light-catalog",
+ "version": 1,
+ "complexes": [
+  {
+   "id": "daegu-1km",
+   "name": "대구역 둘레 1km",
+   "aliases": [
+    "대구역",
+    "대구 시내"
+   ],
+   "address": "대구 북구 · 중구",
+   "dongs": 202,
+   "site": "daegu-1km.json",
+   "note": "건물을 상자 모양으로 세운 지도"
+  },
+  {
+   "id": "example",
+   "name": "예제 단지",
+   "aliases": [
+    "연습용 단지"
+   ],
+   "address": "가상의 단지",
+   "dongs": 3,
+   "site": "example/site.json",
+   "note": "실제 건물이 아닌 연습용"
+  }
+ ]
+}

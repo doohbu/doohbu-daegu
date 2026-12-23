@@ -2,9 +2,18 @@
 
 시뮬레이터가 읽는 건물 자료의 형식이다. 거리뷰로 복원한 단지와 대구 시범 단지를 같은 길로 넣는다.
 
-- 여는 법: 주소 뒤에 `?site=경로/site.json` 을 붙인다. 같은 서버에 있는 파일만 열린다. 붙이지 않으면 대구역 1km 가 열린다.
+- 여는 법: 주소 뒤에 `?site=경로/site.json` 을 붙인다. 같은 서버에 있는 파일만 열린다. 붙이지 않으면 단지 찾기가 열린다.
 - 예제: [site/data/example/site.json](../site/data/example/site.json) (가상 건물 세 채. `python3 scripts/build_example.py` 로 만든다)
 - 읽는 코드: `site/js/site.js`. 값이 빠지거나 맞지 않으면 배너에 까닭을 보이고 열지 않는다.
+
+## 단지 목록 (catalog.json)
+단지 찾기는 `site/data/catalog.json` 과, 있으면 `sites/catalog.json` (`serve.py --sites-dir`) 을 읽는다. 찾기는 받은 목록 안에서만 하고 입력한 글자를 밖으로 보내지 않는다.
+
+```json
+{"format": "light-catalog", "version": 1, "complexes": [
+  {"id": "example", "name": "예제 단지", "aliases": ["연습용 단지"], "address": "가상의 단지", "dongs": 3, "site": "example/site.json", "note": "연습용"}]}
+```
+`dongs` 는 그 자료를 열면 보이는 동 수, `site` 는 목록 파일에서 본 건물 자료의 경로다. 실제 단지에서 나온 자료와 그 목록은 저장소에 넣지 않는다.
 
 ## 좌표
 - x 는 동, y 는 위, z 는 남이다 (−z 가 북). 단위는 m 다.

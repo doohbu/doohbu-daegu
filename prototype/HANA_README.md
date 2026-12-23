@@ -13,11 +13,12 @@ It uses OSM buildings/roads around Daegu Station, and a local copy of Three.js i
 
 ## Run (V3)
 - `python3 scripts/serve.py` opens the simulator on 127.0.0.1 only.
+- `python3 scripts/serve.py --sites-dir <folder>` adds a complex list (`catalog.json`) kept outside the repo to the name search.
 - `python3 scripts/serve.py --site-dir <folder>` also serves a building set kept outside the repo.
 - 건물 자료와 저장 파일의 형식은 [docs/site-format.md](docs/site-format.md) 에 있다.
 
 ## Controls (V3)
-화면 위의 안내가 지금 할 일을 단계로 알려 준다.
+처음 열면 단지 찾기가 나온다. 이름 · 동네 · 초성으로 찾아 고른다. 화면 위의 안내가 지금 할 일을 단계로 알려 준다.
 - 멀리 있는 건물을 누르면 먼저 다가간다. 가까이에서는 누른 자리에 조명을 단다.
 - 라인조명: 같은 벽 (또는 지붕) 의 두 점. 두 번째 점을 누르기 전에 길이와 달 수 있는지를 미리 보인다. 건물을 뚫는 자리는 거절하고 까닭을 보인다.
 - 간접조명: 두 점 + 빛이 퍼질 방향 한 점.

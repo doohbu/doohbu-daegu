@@ -80,7 +80,7 @@ def app(query='', mounts=None, viewport=(1250, 800), frozen=False):
             pg.on('dialog', lambda d: d.accept())
             if frozen:
                 pg.add_init_script('window.__still=true')
-            pg.goto(base + query)
+            pg.goto(base + (query or '?site=data/daegu-1km.json'))
             pg.wait_for_function('window.__t&&__t.records().length>0', timeout=60000, polling=100)
             pg.wait_for_function("!document.getElementById('datasetBanner').textContent.includes('불러오는 중')", timeout=120000, polling=100)
             yield pg, log

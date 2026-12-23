@@ -21,12 +21,25 @@
     <header class="topbar">
       <div class="brand"><span class="logo">H</span><div><strong>HANA LIGHT SIMULATOR</strong><small>PRIVATE · 3D 조명 설계 V3</small></div></div>
       <div class="top-actions">
+        <button type="button" id="btnFind" class="ghost">단지 찾기</button>
         <button type="button" id="btnHome" class="ghost">전체 보기</button>
         <button type="button" id="btnDay" class="ghost">낮</button>
         <button type="button" id="btnNight" class="ghost active">밤</button>
       </div>
     </header>
     <div class="dataset-banner" id="datasetBanner" role="status">3D 도시 데이터를 불러오는 중…</div>
+
+    <!-- 단지 찾기: 처음 열 때와 '단지 찾기' 를 누를 때 -->
+    <dialog id="finder" class="finder" aria-labelledby="finderTitle">
+      <form id="finderForm" autocomplete="off">
+        <h1 id="finderTitle">어느 단지에 조명을 달까요?</h1>
+        <label for="finderInput">단지 이름이나 동네를 넣으세요</label>
+        <input id="finderInput" type="text" enterkeyhint="search" spellcheck="false" placeholder="예: 대구역" role="combobox" aria-expanded="true" aria-controls="finderList" aria-autocomplete="list" />
+        <p id="finderInfo" role="status"></p>
+        <ul id="finderList" role="listbox" aria-label="단지 후보"></ul>
+        <button type="button" id="btnFinderClose" class="text" hidden>닫기</button>
+      </form>
+    </dialog>
 
     <!-- 지금 할 일. 단계와 안내를 한곳에서만 말한다 -->
     <div class="coach" id="coach">

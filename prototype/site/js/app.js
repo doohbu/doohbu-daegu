@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { snapStripEnd, washDirection, floodDirection, panToward, surfacePoint, distance } from './placement.js';
 import { TOLERANCE, penetration, pointInside, unsupportedOnWall, outsideRoof, nearestWall, anchorOf, anchorToWorld } from './geometry.js';
-import { readSite, heightLabel, heightSummary } from './site.js';
+import { readSite, heightLabel, heightSummary, countDongs } from './site.js';
 import { loadGLB } from './glb.js';
+import { loadCatalogs, findComplexes } from './search.js';
 
 const $ = (id) => document.getElementById(id);
 const canvasHost = $('viewport');
@@ -599,7 +600,7 @@ function fly(){
   if(k===1){flight=null;guidance();}
 }
 function goHome(){flight=null;fold(touch.matches);camera.position.set(...home.position);controls.target.set(...home.target);controls.update();if(dataLoaded&&!pending.length&&selectedId==null)guidance();}
-window.addEventListener('keydown',e=>{if(e.key==='Escape'){if(selectedId!=null){selectedId=null;refreshList();}clearPending();}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$('btnUndo').click();}});
+window.addEventListener('keydown',e=>{if($('finder').open)return;if(e.key==='Escape'){if(selectedId!=null){selectedId=null;refreshList();}clearPending();}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$('btnUndo').click();}});
 let pointerDown=null;
 renderer.domElement.addEventListener('pointerdown',e=>{flight=null;if(e.button!==0)return;pointerDown={x:e.clientX,y:e.clientY,time:Date.now()};});
 renderer.domElement.addEventListener('pointerup',e=>{
@@ -627,14 +628,54 @@ function loop(){requestAnimationFrame(loop);if(flight)fly();controls.update();if
   renderer.render(scene,camera);
 }
 loop();
-/** 주소의 ?site=경로 로 다른 건물 자료를 연다. 같은 서버의 파일만 읽는다. */
+// ---- 단지 찾기 ----
+let complexes=null,choices=[],choice=0;
+function openComplex(c){
+  if(installed.length&&!confirm(`단 조명 ${installed.length}개는 저장하지 않으면 사라집니다. 다른 단지를 열까요?`))return;
+  const u=new URL(location.href),path=new URL(c.site);u.hash='';u.search='';u.searchParams.set('site',path.pathname);location.href=u.href;
+}
+function drawChoices(){
+  const text=$('finderInput').value.trim(),found=text?findComplexes(complexes,text):[],list=$('finderList');
+  choices=found.length?found:complexes;choice=0;
+  $('finderInfo').textContent=!complexes.length?'열 수 있는 단지가 없습니다. 단지 목록을 확인해 주세요.':!text?'지금 열 수 있는 단지':found.length?`찾은 단지 ${found.length}곳`:`‘${text}’은(는) 아직 준비되지 않았습니다. 지금은 아래 단지를 열 수 있습니다.`;
+  $('finderInfo').classList.toggle('none',!!text&&!found.length);
+  list.replaceChildren(...choices.map((c,i)=>{
+    const li=document.createElement('li'),name=document.createElement('b'),where=document.createElement('span'),size=document.createElement('em');
+    li.id=`choice${i}`;li.setAttribute('role','option');li.dataset.id=c.id;name.textContent=c.name;
+    where.textContent=[c.address,c.note].filter(Boolean).join(' · ');size.textContent=c.dongs!=null?`${c.dongs.toLocaleString()}개 동`:'동 수 모름';
+    li.append(name,size,where);li.onclick=()=>openComplex(c);return li;
+  }));
+  markChoice(text&&found.length?0:-1);
+}
+function markChoice(i){
+  choice=i;[...$('finderList').children].forEach((li,k)=>li.setAttribute('aria-selected',String(k===i)));
+  if(i>=0){$('finderInput').setAttribute('aria-activedescendant',`choice${i}`);$('finderList').children[i].scrollIntoView({block:'nearest'});}else $('finderInput').removeAttribute('aria-activedescendant');
+}
+async function openFinder(){
+  const box=$('finder');$('btnFinderClose').hidden=!dataLoaded;if(!box.open)box.showModal();$('finderInput').focus();
+  if(complexes){drawChoices();return;}
+  $('finderInfo').textContent='단지 목록을 불러오는 중입니다.';
+  try{complexes=await loadCatalogs(['./sites/catalog.json','./data/catalog.json']);drawChoices();}
+  catch(err){console.error(err);$('finderInfo').textContent=err.message;$('finderInfo').classList.add('none');}
+}
+$('finderInput').oninput=()=>{if(complexes)drawChoices();};
+$('finderInput').onkeydown=e=>{
+  if(e.isComposing||!choices.length||!['ArrowDown','ArrowUp'].includes(e.key))return;
+  e.preventDefault();markChoice((choice+(e.key==='ArrowDown'?1:-1)+choices.length+(choice<0&&e.key==='ArrowUp'?1:0))%choices.length);
+};
+$('finderForm').onsubmit=e=>{e.preventDefault();if(choices[choice])openComplex(choices[choice]);};
+$('finder').addEventListener('cancel',e=>{if(!dataLoaded)e.preventDefault();});       // 연 단지가 없으면 닫지 않는다
+$('btnFinderClose').onclick=()=>$('finder').close();
+$('btnFind').onclick=openFinder;
+/** 주소의 ?site=경로 로 건물 자료를 연다. 같은 서버의 파일만 읽는다. 없으면 단지 찾기부터 보인다. */
 function siteURL(){
-  const url=new URL(new URLSearchParams(location.search).get('site')||'./data/daegu-1km.json',location.href);
+  const url=new URL(new URLSearchParams(location.search).get('site'),location.href);
   if(url.origin!==location.origin)throw new Error('건물 자료는 같은 서버에 있는 파일만 열 수 있습니다.');
   return url;
 }
 async function init(){
   setNight(true);setTone(toneMode);showSettings();refreshList();if(touch.matches)fold(true);
+  if(!new URLSearchParams(location.search).get('site')){banner('');$('coach').hidden=true;openFinder();return;}
   try{
     const url=siteURL(),response=await fetch(url,{cache:'no-store'});
     if(!response.ok)throw new Error(`HTTP ${response.status}`);
@@ -650,12 +691,12 @@ async function init(){
     if(site.attribution)$('attribution').textContent=site.attribution;
     const failed=await loadModels(site,url,(i,n)=>banner(`건물 모델을 불러오는 중… ${i}/${n}`));
     dataLoaded=true;
-    const notes=[site.name,`${site.label} ${site.buildings.length.toLocaleString()}동`,heightSummary(site),site.terrain_note];
+    const notes=[site.name,`${site.label} ${countDongs(site).toLocaleString()}동`,heightSummary(site),site.terrain_note];
     if(!site.real)notes.push(site.old?'실제 대구 데이터가 아닙니다. 먼저 OSM 수집 스크립트를 실행하세요':'실제 건물이 아닙니다');
     if(site.internal)notes.push('내부 전용');
     if(failed.length)notes.push(`모델 ${failed.length}개를 읽지 못해 벽 면으로 대신 그림`);
     banner(notes.filter(Boolean).join(' · '),failed.length?'error':site.real?'':'demo');
     guidance();
-  }catch(err){banner('도시 데이터 로딩 실패: '+err.message+' · 건물 자료 파일을 확인하세요','error');setStatus('건물 자료를 열지 못했어요. 파일을 확인해 주세요.','bad');console.error(err);}
+  }catch(err){banner('도시 데이터 로딩 실패: '+err.message+' · 건물 자료 파일을 확인하세요','error');setStatus('건물 자료를 열지 못했어요. 위의 ‘단지 찾기’에서 다시 골라 주세요.','bad');console.error(err);}
 }
 init();
