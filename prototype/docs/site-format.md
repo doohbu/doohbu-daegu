@@ -36,6 +36,7 @@
 | `format`, `version` | `"light-site"`, `1` (필수) |
 | `id`, `name` | 자료의 식별자 (필수) 와 화면에 보일 이름 |
 | `kind` | `"demo"` 면 '실제 건물이 아닙니다' 를 보인다 |
+| `notes` | 배너에 그대로 보일 알림 글의 목록. 동 수나 층수가 공공 자료와 다를 때 적는다 |
 | `internal` | `true` 면 배너에 '내부 전용' 을 보인다 |
 | `source`, `attribution`, `terrain_note` | 자료의 출처, 화면 아래의 저작권 표시, 배너에 붙일 땅 설명 |
 | `origin` | `{lon, lat, alt_m}` |

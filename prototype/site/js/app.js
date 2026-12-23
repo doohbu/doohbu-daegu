@@ -632,10 +632,41 @@ loop();
 let complexes=null,everywhere=[],choices=[],choice=0;
 const SHOW=30;
 function openComplex(c){
-  if(!c.site){finderNote(`‘${c.name}’은(는) 찾았지만 아직 3D 모델이 없습니다.`,true);return;}
+  if(!c.site){if(canMake)makeComplex(c);else finderNote(`‘${c.name}’은(는) 찾았지만 아직 3D 모델이 없습니다.`,true);return;}
   if(installed.length&&!confirm(`단 조명 ${installed.length}개는 저장하지 않으면 사라집니다. 다른 단지를 열까요?`))return;
   const u=new URL(location.href),path=new URL(c.site);u.hash='';u.search='';u.searchParams.set('site',path.pathname);location.href=u.href;
 }
+// ---- 없는 단지 만들기: 서버가 자료를 받아 만들고, 화면은 단계를 보여 준다 ----
+let canMake=false,making=null;
+async function checkMaker(){try{const r=await fetch('./api/health',{cache:'no-store'});canMake=r.ok&&(await r.json()).collect===true;}catch{canMake=false;}}
+const MAKING={'단지 정보':'동 수와 주소를 확인합니다','위치':'지도에서 자리를 찾습니다','건물 윤곽':'동마다 건물 모양을 받습니다','층수':'건축물대장에서 층수를 확인합니다','모델':'건물을 세웁니다','저장':'저장합니다'};
+function drawMaking(c,s){
+  const failed=s.state==='failed',at=failed?(s.steps||[]).indexOf(s.stage):s.step??0;
+  $('finderForm').hidden=true;$('making').hidden=false;$('btnRetry').hidden=!failed;
+  $('makingTitle').textContent=failed?`‘${c.name}’ 모델을 만들지 못했습니다`:`‘${c.name}’ 모델을 만드는 중입니다`;
+  $('makingInfo').textContent=failed?`‘${s.stage}’ 단계에서 멈췄습니다. ${s.reason}`:s.state==='waiting'?'앞의 단지를 만들고 있어 잠시 기다립니다.':'보통 10초 안에 끝나고, 끝나면 바로 열립니다.';
+  $('makingInfo').classList.toggle('none',failed);
+  $('makingSteps').replaceChildren(...(s.steps||[]).map((name,i)=>{const li=document.createElement('li'),b=document.createElement('b'),t=document.createElement('span');
+    b.textContent=name;t.textContent=MAKING[name]||'';li.className=i<at?'past':i===at?(failed?'bad':'now'):'';li.append(b,t);return li;}));
+}
+async function makeComplex(c){
+  const mine=making={};let s={state:'waiting',step:0,steps:Object.keys(MAKING)};drawMaking(c,s);$('btnRetry').onclick=()=>makeComplex(c);
+  const fail=reason=>drawMaking(c,{state:'failed',stage:s.steps?.[s.step]||'단지 정보',steps:Object.keys(MAKING),reason});
+  try{
+    let r=await fetch(`./api/complex/${encodeURIComponent(c.id)}`,{method:'POST',headers:{'X-Light-App':'1'}}),miss=0;
+    for(;;){
+      const now=await r.json();if(making!==mine)return;
+      s={steps:Object.keys(MAKING),...now};
+      if(s.state==='ready'){openComplex({...c,site:new URL(`./sites/auto/${s.site}`,location.href).href});return;}
+      if(s.state==='failed'){drawMaking(c,s);return;}
+      if(s.state==='none'){fail('서버가 이 단지를 모릅니다.');return;}
+      drawMaking(c,s);await new Promise(ok=>setTimeout(ok,500));if(making!==mine)return;
+      for(;;){try{r=await fetch(`./api/complex/${encodeURIComponent(c.id)}`,{cache:'no-store'});miss=0;break;}catch(err){if(++miss>10)throw err;await new Promise(ok=>setTimeout(ok,1000));}}
+    }
+  }catch(err){console.warn(err);if(making===mine)fail('서버와 연결이 끊겼습니다.');}
+}
+function stopMaking(){making=null;$('making').hidden=true;$('finderForm').hidden=false;}
+$('btnOther').onclick=()=>{stopMaking();$('finderInput').focus();$('finderInput').select();};
 function finderNote(text,none=false){$('finderInfo').textContent=text;$('finderInfo').classList.toggle('none',none);}
 function drawChoices(){
   const text=$('finderInput').value.trim(),found=text?findComplexes([...complexes,...everywhere],text):[],list=$('finderList');
@@ -644,7 +675,7 @@ function drawChoices(){
   list.replaceChildren(...choices.map((c,i)=>{
     const li=document.createElement('li'),name=document.createElement('b'),where=document.createElement('span'),size=document.createElement('em');
     li.id=`choice${i}`;li.setAttribute('role','option');li.dataset.id=c.id;name.textContent=c.name;if(!c.site)li.className='later';
-    where.textContent=[c.address,c.site?c.note:'아직 3D 모델 없음'].filter(Boolean).join(' · ');size.textContent=c.dongs!=null?`${c.dongs.toLocaleString()}개 동`:'동 수 모름';
+    where.textContent=[c.address,c.site?c.note:canMake?'고르면 지금 만듭니다':'아직 3D 모델 없음'].filter(Boolean).join(' · ');size.textContent=c.dongs!=null?`${c.dongs.toLocaleString()}개 동`:'동 수 모름';
     li.append(name,size,where);li.onclick=()=>openComplex(c);return li;
   }));
   markChoice(text&&found.length?0:-1);
@@ -654,10 +685,10 @@ function markChoice(i){
   if(i>=0){$('finderInput').setAttribute('aria-activedescendant',`choice${i}`);$('finderList').children[i].scrollIntoView({block:'nearest'});}else $('finderInput').removeAttribute('aria-activedescendant');
 }
 async function openFinder(){
-  const box=$('finder');$('btnFinderClose').hidden=!dataLoaded;if(!box.open)box.showModal();$('finderInput').focus();
+  stopMaking();const box=$('finder');$('btnFinderClose').hidden=!dataLoaded;if(!box.open)box.showModal();$('finderInput').focus();
   if(complexes){drawChoices();return;}
   $('finderInfo').textContent='단지 목록을 불러오는 중입니다.';
-  try{complexes=await loadCatalogs(['./sites/catalog.json','./data/catalog.json']);drawChoices();}
+  try{await checkMaker();complexes=await loadCatalogs(['./sites/catalog.json','./sites/auto/catalog.json','./data/catalog.json']);drawChoices();}
   catch(err){console.error(err);finderNote(err.message,true);return;}
   // 전국 이름은 뒤이어 읽는다. 못 읽어도 준비된 단지는 열 수 있다
   try{everywhere=await loadIndex('./sites/index.json',complexes);if(everywhere.length&&$('finderInput').value.trim())drawChoices();}catch(err){console.warn(err);}
@@ -697,9 +728,11 @@ async function init(){
     dataLoaded=true;
     const notes=[site.name,`${site.label} ${countDongs(site).toLocaleString()}동`,heightSummary(site),site.terrain_note];
     if(!site.real)notes.push(site.old?'실제 대구 데이터가 아닙니다. 먼저 OSM 수집 스크립트를 실행하세요':'실제 건물이 아닙니다');
+    if(site.kind==='estimated')notes.push('추정 모델');
     if(site.internal)notes.push('내부 전용');
+    notes.push(...(site.notes||[]));
     if(failed.length)notes.push(`모델 ${failed.length}개를 읽지 못해 벽 면으로 대신 그림`);
-    banner(notes.filter(Boolean).join(' · '),failed.length?'error':site.real?'':'demo');
+    banner(notes.filter(Boolean).join(' · '),failed.length?'error':site.real&&!site.notes?.length?'':'demo');
     guidance();
   }catch(err){banner('도시 데이터 로딩 실패: '+err.message+' · 건물 자료 파일을 확인하세요','error');setStatus('건물 자료를 열지 못했어요. 위의 ‘단지 찾기’에서 다시 골라 주세요.','bad');console.error(err);}
 }

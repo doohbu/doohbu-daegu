@@ -73,7 +73,7 @@ function readNew(d){
   const demo=d.kind==='demo';
   return {id:d.id,name:d.name||d.id,real:!demo,internal:d.internal===true,source:d.source||'unknown',attribution:d.attribution||'',
     origin:d.origin||null,ground_y:d.ground_y??Math.min(0,...buildings.map(b=>b.base_y))-.15,scenery:d.scenery||[],roads:d.roads||[],buildings,
-    terrain_note:d.terrain_note||'',label:demo?'가상 건물':'건물',old:false};
+    kind:d.kind||'',notes:Array.isArray(d.notes)?d.notes.map(String):[],terrain_note:d.terrain_note||'',label:demo?'가상 건물':'건물',old:false};
 }
 export function readSite(d){
   const site=d?.format===FORMAT?readNew(d):readOld(d||{});

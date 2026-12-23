@@ -17,6 +17,12 @@ It uses OSM buildings/roads around Daegu Station, and a local copy of Three.js i
 - `python3 scripts/serve.py --site-dir <folder>` also serves a building set kept outside the repo.
 - 건물 자료와 저장 파일의 형식은 [docs/site-format.md](docs/site-format.md) 에 있다.
 
+### 없는 단지를 그 자리에서 만들기
+`python3 scripts/app_server.py --sites-dir <folder> --env-file <key file> [--host <내부망 주소>]`
+- 후보에서 모델이 없는 단지를 고르면 K-apt (단지 · 동 수) → V-World (위치 · 윤곽) → 건축물대장 (층수) 을 받아 상자 모델을 만들고 연다. 멈추면 단계와 이유를 보인다.
+- `<folder>` 에는 `index.json` (`scripts/build_index.py`) 이 있어야 한다. 만든 단지는 `<folder>/auto/` 에 남는다.
+- 키 (`DATA_GO_KR_KEY`, `VWORLD_API_KEY`, `VWORLD_DOMAIN`) 는 기록과 화면에 남기지 않는다. 결과는 내부 전용이라 내부망 주소에만 연다.
+
 ## Controls (V3)
 처음 열면 단지 찾기가 나온다. 이름 · 동네 · 초성으로 찾아 고른다. 화면 위의 안내가 지금 할 일을 단계로 알려 준다.
 - 멀리 있는 건물을 누르면 먼저 다가간다. 가까이에서는 누른 자리에 조명을 단다.
