@@ -10,7 +10,7 @@
 
 ## 이 폴더에 있는 것 · 없는 것
 
-- **있는 것:** `tools/` 아래 파이썬 · 셸 도구 336개 (아래 표).
+- **있는 것:** `tools/` 아래 파이썬 · 셸 도구 338개 (아래 표).
   - `tools/` 는 작업 폴더에서 내보낸 사본이다. 여기서 직접 고치면 다음 내보내기에서 덮인다. 아래 표는 내보낼 때 자동으로 다시 만든다.
   - `tools/spot/` 한 지점 복원: 파노라마 한 장을 여러 방향으로 나눠 깊이를 추정하고 합치는 도구.
   - `tools/building/` 건물 형상: 카메라 자세를 맞추고 벽의 깊이 · 꺾이는 자리 · 높이를 재서 조립하는 도구.
@@ -277,6 +277,8 @@
 | `report/prep.py` | 보고서용 3D 자료 줄이기 (내부 전용). 점: 헤더 없는 uint16 xyz(3) + uint8 rgb(3), 축척은 json 에. |
 | `report/spot.py` | 한 지점 복원의 단계별 3D (내부 전용). 파노라마 틀을 정합 자세 G 의 회전으로 세워 카메라를 원점에 둔다. GLB = (동, 위, −북). |
 | `report/stages.py` | 단계별 3D (내부 전용): 한 자리 메시, 맞추기 전·뒤 벽 점, 요철, 믿을 수 있는 벽, 잰 선, 조립. 좌표 GLB = (동, 위, −북). |
+| `report_web/app.js` | (설명 없음) |
+| `report_web/report.css` | ways{display:flex;background:var(--soft);border-radius:10px;padding:3px}#ways button{border:0;background:none;min-height:44px;padding:0 16px;border-radius:8px;color:var(--sub);white-space:nowrap}#ways button[aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:700;box-shadow:0 1px 4px #0003} |
 | `reproj_check.py` | VGGT 자세의 재투영 오차: COLMAP 모델의 점 트랙 (옆면 관측) 을 VGGT 세계 자세 (views_world.npz) 로 다시 삼각측량해 2048 px 면에서 잰다. |
 | `run_guarded.sh` | 명령을 nice 10 으로 돌리고 온도 감시를 붙인다. 사용: bash run_guarded.sh <기록 접두> <명령 ...> |
 | `run_shared_gpu.sh` | GPU 를 ComfyUI 와 나눠 쓰는 긴 작업용 (run_guarded.sh 와 같고, 감시만 gpu_share_guard.sh). |
