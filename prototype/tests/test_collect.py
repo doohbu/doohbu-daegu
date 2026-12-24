@@ -17,6 +17,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from harness import HOOK, PROTO, SITE, Report
+from test_ground import Fake as Pictures
 
 R = Report()
 LON, LAT, M = 127.0, 36.0, 1 / 111000
@@ -49,6 +50,13 @@ class Fake(http.server.BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         SEEN.append(u.path)
+        if '/wmts/' in u.path or '/dem/' in u.path:
+            body = Pictures().fetch(u.path, '땅', '')
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         gov = lambda items: {'response': {'header': {'resultCode': '00'}, 'body': {'totalCount': len(items), 'items': {'item': items}}}}
         if 'getAphusBassInfo' in u.path:
             c = COMPLEX.get(q['kaptCode'])
@@ -99,7 +107,7 @@ def main():
         env = dict(os.environ, DATA_GO_KR_KEY='secret-gov-0001', VWORLD_API_KEY='secret-map-0002', VWORLD_DOMAIN='', PYTHONDONTWRITEBYTECODE='1')
         (sites / 'facade.py').write_text(f'GLB = {str(SITE / "data/example/a.glb")!r}\n' + FACADE, encoding='utf-8')
         srv = subprocess.Popen([sys.executable, str(PROTO / 'scripts/app_server.py'), '--sites-dir', tmp, '--port', '0', '--gap', '0.05', '--facade-cmd', f"{sys.executable} {sites / 'facade.py'}",
-                                '--vworld-url', f + '/vw', '--kapt-url', f + '/kapt', '--register-url', f + '/reg'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+                                '--vworld-url', f + '/vw', '--kapt-url', f + '/kapt', '--register-url', f + '/reg', '--terrain-url', f + '/dem'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         try:
             base = srv.stdout.readline().strip()
             api = base + 'api/complex/'
@@ -122,6 +130,8 @@ def main():
                 pg.wait_for_function("window.__t&&__t.records().length>0&&document.getElementById('datasetBanner').textContent.includes('건물')", timeout=30000)
                 got = pg.evaluate('()=>__t.records().map(r=>[r.name,r.floors,r.height])')
                 R.add('이름에서 모델까지', got == [['101동', 15, 41.0], ['102동', 15, 41.0], ['103동', 14, 38.3], ['104동', 15, 41.0]], str(got))
+                pg.wait_for_function("__t.scene.getObjectByName('LAND_NEAR')", timeout=30000)
+                R.add('땅도 함께 만듦', len({r[0] for r in pg.evaluate('()=>__t.records().map(r=>[r.base_y])')}) > 1 and sum('/wmts/' in p for p in SEEN) > 20, '비탈을 따라 동 바닥 높이가 다르고, 항공 사진이 깔린다')
                 text = pg.inner_text('#datasetBanner')
                 R.add('다른 층수를 화면에 적음', '층수가 다른 동 2개' in text and '103동 (지도 12층, 대장 14층)' in text and '추정 모델' in text, text)
                 pg.wait_for_selector('#facade:visible', timeout=10000)

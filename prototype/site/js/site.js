@@ -45,6 +45,11 @@ function readOld(d){
     attribution:d.meta?.attribution||'',ground_y:-.15,scenery:[],roads:d.roads||[],buildings,
     terrain_note:'지형은 평면',label:real?'OSM 실제 건물':'가상 건물',old:true};
 }
+/** 땅 자료. 모양이 맞지 않으면 없는 것으로 보고 평평한 바닥을 쓴다. */
+function readGround(g){
+  const layer=l=>l&&[l.zoom,l.x,l.y,l.nx,l.ny,...(l.box||[])].every(Number.isFinite)&&l.box.length===4&&l.nx>0&&l.ny>0&&l.nx<=32&&l.ny<=32&&typeof l.path==='string';
+  return g&&g.nx>1&&g.nz>1&&g.step>0&&g.y?.length===g.nx*g.nz&&g.y.every(Number.isFinite)&&[g.core,g.wide].every(b=>b?.length===4&&b.every(Number.isFinite))&&layer(g.near)&&layer(g.far)?g:null;
+}
 function readNew(d){
   if(d.version!==1)throw new Error(`건물 자료 version ${d.version} 은 읽을 수 없습니다 (읽는 version: 1).`);
   if(!d.id)throw new Error('건물 자료에 id 가 없습니다.');
@@ -72,7 +77,7 @@ function readNew(d){
   });
   const demo=d.kind==='demo';
   return {id:d.id,name:d.name||d.id,real:!demo,internal:d.internal===true,source:d.source||'unknown',attribution:d.attribution||'',
-    origin:d.origin||null,ground_y:d.ground_y??Math.min(0,...buildings.map(b=>b.base_y))-.15,scenery:d.scenery||[],roads:d.roads||[],buildings,
+    origin:d.origin||null,ground_y:d.ground_y??Math.min(0,...buildings.map(b=>b.base_y))-.15,scenery:d.scenery||[],ground:readGround(d.ground),roads:d.roads||[],buildings,
     kind:d.kind||'',notes:Array.isArray(d.notes)?d.notes.map(String):[],terrain_note:d.terrain_note||'',label:demo?'가상 건물':'건물',old:false};
 }
 export function readSite(d){

@@ -1,6 +1,6 @@
 """단지 번호 하나 → 건물 자료 (docs/site-format.md). 공공 자료를 그때그때 받아 만든다. 표준 라이브러리만 쓴다.
 
-단계: 단지 정보 (K-apt) → 위치 (V-World 주소) → 건물 윤곽 (V-World 도로명주소 건물) → 층수 (건축물대장) → 모델 → 저장
+단계: 단지 정보 (K-apt) → 위치 (V-World 주소) → 건물 윤곽 (V-World 도로명주소 건물) → 층수 (건축물대장) → 모델 → 땅 (ground.py) → 저장
 멈추면 Stop(단계, 이유) 를 던진다. 이유는 화면에 그대로 보이므로 짧은 한국어 한 줄이고, 키와 주소창 내용은 넣지 않는다.
 
 - 벽 높이는 층수로 정한다: 층수 × 2.7 m + 난간 0.5 m. 건축물대장의 높이는 옥탑까지 잰 값이 섞여 있어 쓰지 않는다.
@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-STAGES = ('단지 정보', '위치', '건물 윤곽', '층수', '모델', '저장')
+STAGES = ('단지 정보', '위치', '건물 윤곽', '층수', '모델', '땅', '저장')
 FLOOR_M, PARAPET_M, MIN_FLOORS = 2.7, .5, 5                     # 5층부터 아파트로 본다 (건축법)
 OK_CODES = ('00', '0', '000', '03')
 
@@ -43,8 +43,9 @@ class Sources:
     """바깥 자료. 요청 사이를 띄우고, 오류는 까닭만 남긴다 (주소에 키가 들어 있다)."""
 
     def __init__(self, env=None, vworld='https://api.vworld.kr/req', kapt='https://apis.data.go.kr/1613000/AptBasisInfoServiceV5',
-                 register='https://apis.data.go.kr/1613000/BldRgstHubService', gap=1.1):
-        self.env, self.vworld, self.kapt, self.register, self.gap = env or {}, vworld, kapt, register, gap
+                 register='https://apis.data.go.kr/1613000/BldRgstHubService',
+                 terrain='https://s3.amazonaws.com/elevation-tiles-prod/terrarium', gap=1.1):
+        self.env, self.vworld, self.kapt, self.register, self.terrain, self.gap = env or {}, vworld, kapt, register, terrain, gap
         self.lock, self.last = threading.Lock(), {}
 
     def key(self, name):
@@ -73,6 +74,26 @@ class Sources:
                     break
             except (urllib.error.URLError, TimeoutError, OSError):
                 why = f'{who}에 연결하지 못했습니다.'
+            time.sleep(n * self.gap)
+        raise Stop(stage, why)
+
+    def fetch(self, url, stage, who):
+        """그림 조각 하나. 그림이 아니면 멈춘다."""
+        why = ''
+        for n in range(3):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'light-simulator'}), timeout=8) as r:
+                    data = r.read()
+                if data[:3] == b'\xff\xd8\xff' or data[:4] == b'\x89PNG':
+                    return data
+                why = f'{who}을(를) 읽을 수 없습니다.'
+                break
+            except urllib.error.HTTPError as e:
+                why = f'{who} 제공처가 요청을 받지 않았습니다 (HTTP {e.code}).'
+                if e.code < 500:
+                    break
+            except (urllib.error.URLError, TimeoutError, OSError):
+                why = f'{who} 제공처에 연결하지 못했습니다.'
             time.sleep(n * self.gap)
         raise Stop(stage, why)
 

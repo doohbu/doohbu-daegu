@@ -4,6 +4,7 @@ import { snapStripEnd, washDirection, floodDirection, panToward, surfacePoint, d
 import { TOLERANCE, penetration, pointInside, unsupportedOnWall, outsideRoof, nearestWall, anchorOf, anchorToWorld } from './geometry.js';
 import { readSite, heightLabel, heightSummary, countDongs } from './site.js';
 import { loadGLB } from './glb.js';
+import { loadLand } from './land.js';
 import { dress, shine, setNightLight } from './night.js';
 import { loadCatalogs, loadIndex, findComplexes } from './search.js';
 
@@ -66,7 +67,9 @@ const markerGroup = new THREE.Group();
 const lightGroup = new THREE.Group();
 const modelGroup = new THREE.Group();
 const sceneryGroup = new THREE.Group();
-scene.add(markerGroup,lightGroup,modelGroup,sceneryGroup);
+const landGroup = new THREE.Group();
+let land=null;               // 항공 사진을 입힌 땅 (없으면 ground 평면만 쓴다)
+scene.add(markerGroup,lightGroup,modelGroup,sceneryGroup,landGroup);
 const tempV=new THREE.Vector3();
 const labels = document.createElement('div');
 labels.style.cssText='position:absolute;inset:0;pointer-events:none;overflow:hidden;';
@@ -194,7 +197,7 @@ function pick(evt, allowSky=false){
   pointer.x=((evt.clientX-rect.left)/rect.width)*2-1;
   pointer.y=-((evt.clientY-rect.top)/rect.height)*2+1;
   raycaster.setFromCamera(pointer,camera);
-  const hits=raycaster.intersectObjects(buildingMesh?[buildingMesh,ground,sceneryGroup]:[ground],true);
+  const hits=raycaster.intersectObjects(buildingMesh?[buildingMesh,ground,sceneryGroup,landGroup]:[ground],true);
   if(!hits.length){
     if(!allowSky||!pending.length)return null;
     // An empty-sky click becomes a free 3D direction point at the source's depth.
@@ -277,7 +280,7 @@ function lampOf(e){
   if(e.type==='line')return {...base,a,b,power:e.intensity*.38};
   return {...base,a,b,dir:washDirection(a,b,e.points[2],n),reach:THREE.MathUtils.clamp(5+e.intensity*.85,6,13),power:e.intensity*.5};
 }
-function relight(){shine([...modelGroup.children,...sceneryGroup.children,ground],installed.map(lampOf));}
+function relight(){shine([...modelGroup.children,...sceneryGroup.children,...landGroup.children,ground],installed.map(lampOf));}
 function rebuildEntries(){
   for(const e of installed)disposeEntry(e);
   for(const e of installed){e.visual=createVisual(e);e.warning=checkEntry(e).warning||'';}
@@ -559,9 +562,14 @@ $('fileImport').onchange=async e=>{const file=e.target.files?.[0];if(!file)retur
     setStatus([`조명 ${parsed.length}개를 불러왔어요.`,...notes].join(' '),warned?'bad':'done');
   }catch(err){setStatus('이 파일은 열 수 없어요. '+err.message,'bad');}finally{e.target.value='';}
 };
+/** 땅의 색. 밤에는 도시의 옅은 빛을 흉내 내 사진을 밝힌다 (그대로 두면 길과 주차장이 까맣게 묻힌다) */
+function paintPlain(){
+  if(!land){ground.material.color.set(night?0x66707c:0x203c34);return;}
+  const k=night?3.2:1;ground.material.color.copy(land.tone).multiplyScalar(k);for(const m of land.meshes)m.material.color.setScalar(k);
+}
 function setNight(value){
   night=value;setNightLight(value);scene.background=value?SKY.night:SKY.day;scene.fog.color.set(value?0x101d33:0xc9e3f3);
-  ground.material.color.set(value?0x66707c:0x203c34);ambient.color.set(value?0x8fa9d8:0xa4cfff);ambient.groundColor.set(value?0x1a1c22:0x203444);
+  paintPlain();ambient.color.set(value?0x8fa9d8:0xa4cfff);ambient.groundColor.set(value?0x1a1c22:0x203444);
   ambient.intensity=value?.32:2.6;sun.color.set(value?0xa9c0ff:0xffedd3);sun.intensity=value?.12:2.3;renderer.toneMappingExposure=value?1.3:1.15;
   $('btnDay').classList.toggle('active',!value);$('btnNight').classList.toggle('active',value);
 }
@@ -596,6 +604,11 @@ $('btnFold').onclick=()=>fold(!$('panel').classList.contains('folded'));
 $('btnNear').onclick=()=>{const b=recordOf($('btnNear').dataset.id);if(b)flyTo(b);};
 /** 지금 보는 쪽에서 건물 앞으로 0.6초 동안 다가간다 */
 let flight=null;
+/** 언덕 속으로 들어가지 않게 카메라를 땅 위로 올린다 */
+function stayAbove(){
+  const p=camera.position,b=land.box;if(p.x<b[0]||p.x>b[2]||p.z<b[1]||p.z>b[3])return;
+  const low=land.height(p.x,p.z)+1.6;if(p.y<low){p.y=low;camera.lookAt(controls.target);}
+}
 function flyTo(b){
   const [x0,z0,x1,z1]=[0,1].flatMap(k=>[Math.min(...b.outline.map(p=>p[k]))]).concat([0,1].map(k=>Math.max(...b.outline.map(p=>p[k]))));
   const c=new THREE.Vector3((x0+x1)/2,b.base_y+b.height*.5,(z0+z1)/2),d=camera.position.clone().sub(controls.target);d.y=0;d.normalize();
@@ -626,7 +639,7 @@ renderer.domElement.addEventListener('pointercancel',()=>{pointerDown=null;});
 function resize(){const r=canvasHost.getBoundingClientRect();const w=Math.max(1,r.width),h=Math.max(1,r.height);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);}
 window.addEventListener('resize',resize);
 resize();
-function loop(){requestAnimationFrame(loop);if(flight)fly();controls.update();if(hoverAt)drawPreview();
+function loop(){requestAnimationFrame(loop);if(flight)fly();controls.update();if(land)stayAbove();if(hoverAt)drawPreview();
   const rect=canvasHost.getBoundingClientRect();
   for(const e of installed){if(!e.visual)continue;tempV.copy(e.visual.at).project(camera);
     const visible=tempV.z<1&&Math.abs(tempV.x)<1.15&&Math.abs(tempV.y)<1.15;
@@ -647,12 +660,12 @@ function openComplex(c){
 // ---- 없는 단지 만들기: 서버가 자료를 받아 만들고, 화면은 단계를 보여 준다 ----
 let canMake=false,making=null;
 async function checkMaker(){try{const r=await fetch('./api/health',{cache:'no-store'});canMake=r.ok&&(await r.json()).collect===true;}catch{canMake=false;}}
-const MAKING={'단지 정보':'동 수와 주소를 확인합니다','위치':'지도에서 자리를 찾습니다','건물 윤곽':'동마다 건물 모양을 받습니다','층수':'건축물대장에서 층수를 확인합니다','모델':'건물을 세웁니다','저장':'저장합니다'};
+const MAKING={'단지 정보':'동 수와 주소를 확인합니다','위치':'지도에서 자리를 찾습니다','건물 윤곽':'동마다 건물 모양을 받습니다','층수':'건축물대장에서 층수를 확인합니다','모델':'건물을 세웁니다','땅':'항공 사진과 땅 높이를 받습니다','저장':'저장합니다'};
 function drawMaking(c,s){
   const failed=s.state==='failed',at=failed?(s.steps||[]).indexOf(s.stage):s.step??0;
   $('finderForm').hidden=true;$('making').hidden=false;$('btnRetry').hidden=!failed;
   $('makingTitle').textContent=failed?`‘${c.name}’ 모델을 만들지 못했습니다`:`‘${c.name}’ 모델을 만드는 중입니다`;
-  $('makingInfo').textContent=failed?`‘${s.stage}’ 단계에서 멈췄습니다. ${s.reason}`:s.state==='waiting'?'앞의 단지를 만들고 있어 잠시 기다립니다.':'보통 10초 안에 끝나고, 끝나면 바로 열립니다.';
+  $('makingInfo').textContent=failed?`‘${s.stage}’ 단계에서 멈췄습니다. ${s.reason}`:s.state==='waiting'?'앞의 단지를 만들고 있어 잠시 기다립니다.':'보통 20초 안에 끝나고, 끝나면 바로 열립니다.';
   $('makingInfo').classList.toggle('none',failed);
   $('makingSteps').replaceChildren(...(s.steps||[]).map((name,i)=>{const li=document.createElement('li'),b=document.createElement('b'),t=document.createElement('span');
     b.textContent=name;t.textContent=MAKING[name]||'';li.className=i<at?'past':i===at?(failed?'bad':'now'):'';li.append(b,t);return li;}));
@@ -754,14 +767,20 @@ async function init(){
     dress(ground);ground.userData.night.floorY=ground.position.y;makeBuildings(site);makeRoads(site);
     window.__hanaDataSource=site.source;
     if(site.attribution)$('attribution').textContent=site.attribution;
+    const landing=site.ground?loadLand(site.ground,url,buildingRecords).catch(err=>{console.warn(err);return null;}):null;
     const failed=await loadModels(site,url,(i,n)=>banner(`건물 모델을 불러오는 중… ${i}/${n}`));
+    if(landing){
+      banner('땅 사진을 불러오는 중…');land=await landing;
+      if(land){for(const m of land.meshes){dress(m);m.userData.night.floorY=land.top;landGroup.add(m);}for(const name of site.ground.hides||[]){const o=sceneryGroup.getObjectByName(name);if(o)o.visible=false;}paintPlain();relight();}
+      else{site.terrain_note='';site.notes=[...site.notes,'땅 사진을 읽지 못해 평평한 바닥으로 보임'];}
+    }
     dataLoaded=true;watchFacade(url);
     const notes=[site.name,`${site.label} ${countDongs(site).toLocaleString()}동`,heightSummary(site),site.terrain_note];
     if(!site.real)notes.push(site.old?'실제 대구 데이터가 아닙니다. 먼저 OSM 수집 스크립트를 실행하세요':'실제 건물이 아닙니다');
     if(site.kind==='estimated')notes.push('추정 모델');
     if(site.internal)notes.push('내부 전용');
     notes.push(...(site.notes||[]));
-    if(failed.length)notes.push(`모델 ${failed.length}개를 읽지 못해 벽 면으로 대신 그림`);
+    if(failed.length)notes.push(`모델 ${failed.length}개를 읽지 못해 간단한 모양으로 대신 그림`);
     banner(notes.filter(Boolean).join(' · '),failed.length?'error':site.real&&!site.notes?.length?'':'demo');
     guidance();
   }catch(err){banner('도시 데이터 로딩 실패: '+err.message+' · 건물 자료 파일을 확인하세요','error');setStatus('건물 자료를 열지 못했어요. 위의 ‘단지 찾기’에서 다시 골라 주세요.','bad');console.error(err);}

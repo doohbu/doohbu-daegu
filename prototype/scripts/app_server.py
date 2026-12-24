@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collect  # noqa: E402
+import ground  # noqa: E402
 import serve  # noqa: E402
 
 MAX_WAITING = 20
@@ -110,6 +111,15 @@ class Jobs:
             code = self.line.get()
             try:
                 site, meta = collect.build(code, self.source, lambda i: self.put(code, state='working', step=i))
+                self.put(code, step=collect.STAGES.index(ground.STAGE))
+                try:
+                    pictures = ground.add(site, self.source)
+                    (self.auto / code).mkdir(exist_ok=True)
+                    ground.write(self.auto / code, pictures)
+                except Exception as e:                          # noqa: BLE001 — 땅을 못 만들어도 건물은 평평한 땅 위에 연다
+                    print(f'{code} 땅 넘어짐: {e if isinstance(e, collect.Stop) else type(e).__name__}', file=sys.stderr, flush=True)
+                    site.pop('ground', None)
+                    site['notes'].append('땅을 만들지 못해 평평한 바닥으로 보입니다.' + (f' {e.reason}' if isinstance(e, collect.Stop) else ''))
                 self.put(code, step=len(collect.STAGES) - 1)
                 self.save(code, site, {**meta, 'site': f'{code}/site.json'})
                 self.put(code, state='ready', ended=time.time(), **{**meta, 'site': f'{code}/site.json'})
@@ -185,7 +195,7 @@ def main():
     a.add_argument('--env-file', type=Path)
     a.add_argument('--host', default='127.0.0.1')
     a.add_argument('--port', type=int, default=8000)
-    for n in ('vworld', 'kapt', 'register'):
+    for n in ('vworld', 'kapt', 'register', 'terrain'):
         a.add_argument(f'--{n}-url', help='시험용: 자료 주소를 바꾼다')
     a.add_argument('--facade-cmd', help='모델을 만든 뒤 부를 외벽 명령')
     a.add_argument('--gap', type=float, default=1.1, help='같은 곳에 보내는 요청 사이의 초')
@@ -194,7 +204,7 @@ def main():
         a.error('모든 주소에 열지 않는다. 내부망 주소 하나를 준다')
     folder = o.sites_dir.resolve()
     codes = {r[0] for r in json.loads((folder / 'index.json').read_text(encoding='utf-8'))['rows']}
-    urls = {n: getattr(o, f'{n}_url') for n in ('vworld', 'kapt', 'register') if getattr(o, f'{n}_url')}
+    urls = {n: getattr(o, f'{n}_url') for n in ('vworld', 'kapt', 'register', 'terrain') if getattr(o, f'{n}_url')}
     jobs = Jobs(folder, collect.Sources(collect.read_env(o.env_file), gap=o.gap, **urls), codes, shlex.split(o.facade_cmd) if o.facade_cmd else None)
     handler = type('H', (Handler,), {'mounts': {'sites': folder}, 'jobs': jobs})
     with http.server.ThreadingHTTPServer((o.host, o.port), functools.partial(handler, directory=str(serve.ROOT))) as srv:
