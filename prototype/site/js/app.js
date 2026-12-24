@@ -778,11 +778,17 @@ function siteURL(){
   if(url.origin!==location.origin)throw new Error('건물 자료는 같은 서버에 있는 파일만 열 수 있습니다.');
   return url;
 }
+/** 만든 결과를 오래 두지 않는 서버에서 주소만 남은 단지는 다시 만든다. */
+async function remake(url){
+  const m=url.pathname.match(/\/sites\/auto\/([A-Z]\d+)\/site\.json$/);if(!m)return false;await checkMaker();if(!canMake)return false;
+  banner('');$('coach').hidden=true;await openFinder();makeComplex({id:m[1],name:everywhere.find(c=>c.id===m[1])?.name||'이 단지'});return true;
+}
 async function init(){
   setNight(true);setTone(toneMode);showSettings();refreshList();if(touch.matches)fold(true);
   if(!new URLSearchParams(location.search).get('site')){banner('');$('coach').hidden=true;openFinder();return;}
   try{
     const url=siteURL(),response=await fetch(url,{cache:'no-store'});
+    if(response.status===404&&await remake(url))return;
     if(!response.ok)throw new Error(`HTTP ${response.status}`);
     site=readSite(await response.json());
     if(!site.old){

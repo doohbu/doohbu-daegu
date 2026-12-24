@@ -116,7 +116,7 @@ prototype/
 │  └─ js/site.js       건물 자료 읽기
 ├─ scripts/
 │  ├─ serve.py         화면만 켜기
-│  ├─ app_server.py    없는 단지 만들기까지 켜기
+│  ├─ app_server.py    없는 단지 만들기까지 켜기 (`--public`: 사진 없이, 저장하지 않고, 횟수를 제한하는 판)
 │  ├─ collect.py       단지 번호 → 건물 자료
 │  └─ ground.py        단지 자료 → 땅 (높낮이 · 항공 사진)
 ├─ docs/site-format.md 건물 자료와 저장 파일의 형식
