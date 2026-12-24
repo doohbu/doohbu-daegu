@@ -7,6 +7,7 @@ python3 scripts/app_server.py --sites-dir <단지 목록 폴더> --env-file <키
 - POST /api/complex/<번호> 만들기 시작, GET /api/complex/<번호> 진행. 한 번에 한 단지씩 만든다.
 - 이름 목록 (index.json) 에 있는 번호만 받는다. 다른 사이트에서 보낸 요청은 받지 않는다.
 - --facade-cmd 를 주면 모델을 만든 뒤 그 명령에 <단지 폴더> <번호> 를 붙여 부른다. 명령은 한 줄 JSON 으로 진행을 알리고 (docs/site-format.md '외벽 단계') site.json 을 바꾼다.
+- --around-cmd 도 같은 꼴이다. 외벽 다음에 단지 둘레의 3D 를 만들어 site.json 에 around 를 더한다.
 - 받은 자료로 만든 결과가 나가므로 내부망 주소에만 연다.
 """
 import argparse
@@ -31,42 +32,47 @@ MAX_WAITING = 20
 
 
 class Jobs:
-    def __init__(self, folder, source, codes, facade=None):
-        self.auto, self.source, self.codes, self.facade = folder / 'auto', source, codes, facade
-        self.photos, self.painting = {}, queue.Queue()
+    # 모델을 연 뒤에 하는 일: 기다릴 때의 글, 넘어졌을 때의 글, 끝나면 목록에 적을 글
+    LATER = {'photo': ('실제 외벽 사진을 준비합니다.', '외벽 사진을 붙이다가 멈췄습니다. 지금 모델은 그대로 쓸 수 있습니다.', '실제 외벽 사진을 입힌 추정 모델'),
+             'around': ('둘레를 3D로 만들 준비를 합니다.', '둘레를 만들다가 멈췄습니다. 단지는 그대로 쓸 수 있습니다.', None)}
+
+    def __init__(self, folder, source, codes, facade=None, around=None):
+        self.auto, self.source, self.codes = folder / 'auto', source, codes
+        self.commands = {k: c for k, c in (('photo', facade), ('around', around)) if c}
+        self.later, self.painting = {}, queue.Queue()
         self.auto.mkdir(exist_ok=True)
         self.state, self.lock, self.line = {}, threading.Lock(), queue.Queue()
         threading.Thread(target=self.work, daemon=True).start()
-        if facade:
+        if self.commands:
             threading.Thread(target=self.paint, daemon=True).start()
 
     def look(self, code):
         with self.lock:
-            s, photo = self.state.get(code), self.photos.get(code)
-            if s:
-                return dict(s, seconds=round((s.get('ended') or time.time()) - s['began'], 1), photo=photo)
-        m = self.meta(code)
-        return {'state': 'ready', **m, 'photo': photo or m.get('photo')} if m else {'state': 'none'}
+            s, later = self.state.get(code), {k: self.later.get((k, code)) for k in self.LATER}
+        m = self.meta(code) or {}
+        later = {k: v or m.get(k) for k, v in later.items()}
+        if s:
+            return dict(s, seconds=round((s.get('ended') or time.time()) - s['began'], 1), **later)
+        return {'state': 'ready', **m, **later} if m else {'state': 'none'}
 
-    # ---- 외벽: 모델을 먼저 열어 주고 뒤에서 입힌다. 넘어져도 모델은 그대로다 ----
+    # ---- 외벽과 둘레: 모델을 먼저 열어 주고 뒤에서 만든다. 넘어져도 모델은 그대로다 ----
     def dress(self, code):
-        """아직 입히지 않은 단지면 줄에 세운다"""
+        """아직 하지 않은 일이 있으면 줄에 세운다. 외벽이 먼저다"""
         m = self.meta(code)
-        if not self.facade or not m or m.get('photo'):
-            return
-        with self.lock:
-            if self.photos.get(code, {}).get('state') in ('waiting', 'working', 'none', 'failed'):
-                return
-            self.photos[code] = {'state': 'waiting', 'text': '실제 외벽 사진을 준비합니다.'}
-        self.painting.put(code)
+        for kind in self.commands if m else ():
+            with self.lock:
+                if m.get(kind) or (kind, code) in self.later:
+                    continue
+                self.later[kind, code] = {'state': 'waiting', 'text': self.LATER[kind][0]}
+            self.painting.put((kind, code))
 
     def paint(self):
         while True:
-            code = self.painting.get()
-            last = {'state': 'failed', 'text': '외벽 사진을 붙이다가 멈췄습니다. 지금 모델은 그대로 쓸 수 있습니다.'}
+            kind, code = self.painting.get()
+            last = {'state': 'failed', 'text': self.LATER[kind][1]}
             try:
-                p = subprocess.Popen([*self.facade, str(self.auto / code), code], stdout=subprocess.PIPE, text=True)
-                killer = threading.Timer(1800, p.kill)
+                p = subprocess.Popen([*self.commands[kind], str(self.auto / code), code], stdout=subprocess.PIPE, text=True)
+                killer = threading.Timer(5400 if kind == 'around' else 1800, p.kill)
                 killer.start()
                 for line in p.stdout:
                     try:
@@ -77,16 +83,17 @@ class Jobs:
                         last = {'state': d['state'], 'text': str(d.get('text', ''))}
                     else:
                         with self.lock:
-                            self.photos[code] = {'state': 'working', 'text': str(d.get('text', ''))}
+                            self.later[kind, code] = {'state': 'working', 'text': str(d.get('text', ''))}
                 p.wait()
                 killer.cancel()
                 if last['state'] == 'ready':
-                    self.save(code, None, {**self.meta(code), 'photo': last, 'note': '실제 외벽 사진을 입힌 추정 모델'})
+                    note = self.LATER[kind][2]
+                    self.save(code, None, {**self.meta(code), kind: last, **({'note': note} if note else {})})
             except Exception as e:                              # noqa: BLE001
-                print(f'{code} 외벽 넘어짐: {type(e).__name__}', file=sys.stderr, flush=True)
+                print(f'{code} {kind} 넘어짐: {type(e).__name__}', file=sys.stderr, flush=True)
             with self.lock:
-                self.photos[code] = last
-            print(code, '외벽', last, flush=True)
+                self.later[kind, code] = last
+            print(code, kind, last, flush=True)
 
     def meta(self, code):
         f = self.auto / code / 'meta.json'
@@ -198,6 +205,7 @@ def main():
     for n in ('vworld', 'kapt', 'register', 'terrain'):
         a.add_argument(f'--{n}-url', help='시험용: 자료 주소를 바꾼다')
     a.add_argument('--facade-cmd', help='모델을 만든 뒤 부를 외벽 명령')
+    a.add_argument('--around-cmd', help='외벽 다음에 부를 둘레 명령')
     a.add_argument('--gap', type=float, default=1.1, help='같은 곳에 보내는 요청 사이의 초')
     o = a.parse_args()
     if o.host in ('0.0.0.0', '::', ''):
@@ -205,7 +213,7 @@ def main():
     folder = o.sites_dir.resolve()
     codes = {r[0] for r in json.loads((folder / 'index.json').read_text(encoding='utf-8'))['rows']}
     urls = {n: getattr(o, f'{n}_url') for n in ('vworld', 'kapt', 'register', 'terrain') if getattr(o, f'{n}_url')}
-    jobs = Jobs(folder, collect.Sources(collect.read_env(o.env_file), gap=o.gap, **urls), codes, shlex.split(o.facade_cmd) if o.facade_cmd else None)
+    jobs = Jobs(folder, collect.Sources(collect.read_env(o.env_file), gap=o.gap, **urls), codes, *(shlex.split(c) if c else None for c in (o.facade_cmd, o.around_cmd)))
     handler = type('H', (Handler,), {'mounts': {'sites': folder}, 'jobs': jobs})
     with http.server.ThreadingHTTPServer((o.host, o.port), functools.partial(handler, directory=str(serve.ROOT))) as srv:
         print(f'http://{o.host}:{srv.server_port}/', flush=True)

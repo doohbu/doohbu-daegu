@@ -5,16 +5,20 @@ const SIZE={SCALAR:1,VEC2:2,VEC3:3,VEC4:4};
 const ARRAY={5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array};
 const pictures=new Map(),materials=new Map();
 
-function picture(key,load,srgb,sampler){
+function picture(key,load,srgb,sampler,most=0){
   const id=`${key}|${srgb}|${sampler?.wrapS}|${sampler?.wrapT}`;
-  if(!pictures.has(id))pictures.set(id,load().then(blob=>createImageBitmap(blob,{colorSpaceConversion:'none',premultiplyAlpha:'none'})).then(bitmap=>{
+  if(!pictures.has(id))pictures.set(id,load().then(async blob=>{
+    const how={colorSpaceConversion:'none',premultiplyAlpha:'none'},b=await createImageBitmap(blob,how);if(!most||b.width<=most)return b;
+    const small=await createImageBitmap(b,{...how,resizeWidth:most,resizeHeight:Math.round(b.height*most/b.width),resizeQuality:'medium'});b.close();return small;
+  }).then(bitmap=>{
     const t=new THREE.Texture(bitmap),wrap={33071:THREE.ClampToEdgeWrapping,33648:THREE.MirroredRepeatWrapping};
     t.flipY=false;t.wrapS=wrap[sampler?.wrapS]||THREE.RepeatWrapping;t.wrapT=wrap[sampler?.wrapT]||THREE.RepeatWrapping;
     t.colorSpace=srgb?THREE.SRGBColorSpace:THREE.NoColorSpace;t.anisotropy=4;t.needsUpdate=true;return t;
   }));
   return pictures.get(id);
 }
-export async function loadGLB(url){
+/** most 를 주면 그보다 큰 그림은 줄여서 올린다 (휴대폰의 메모리를 아낀다) */
+export async function loadGLB(url,most=0){
   const res=await fetch(url);if(!res.ok)throw new Error(`HTTP ${res.status} ${url}`);
   const buf=await res.arrayBuffer(),head=new DataView(buf);
   if(buf.byteLength<20||head.getUint32(0,true)!==0x46546c67||head.getUint32(4,true)!==2)throw new Error('GLB 2.0 파일이 아닙니다: '+url);
@@ -33,9 +37,9 @@ export async function loadGLB(url){
   const texture=(ref,srgb)=>{
     if(!ref)return null;
     const t=g.textures[ref.index],im=g.images[t.source],sampler=g.samplers?.[t.sampler];
-    if(im.uri){const u=new URL(im.uri,url).href;return picture(u,()=>fetch(u).then(r=>{if(!r.ok)throw new Error(`HTTP ${r.status} ${u}`);return r.blob();}),srgb,sampler);}
+    if(im.uri){const u=new URL(im.uri,url).href;return picture(u,()=>fetch(u).then(r=>{if(!r.ok)throw new Error(`HTTP ${r.status} ${u}`);return r.blob();}),srgb,sampler,most);}
     const v=g.bufferViews[im.bufferView],at=bin+(v.byteOffset||0);
-    return picture(`${url}#${t.source}`,async()=>new Blob([buf.slice(at,at+v.byteLength)],{type:im.mimeType}),srgb,sampler);
+    return picture(`${url}#${t.source}`,async()=>new Blob([buf.slice(at,at+v.byteLength)],{type:im.mimeType}),srgb,sampler,most);
   };
   const material=async i=>{
     const m=g.materials?.[i]||{},p=m.pbrMetallicRoughness||{};
@@ -60,6 +64,7 @@ export async function loadGLB(url){
       geo.setAttribute('position',accessor(A.POSITION));
       if(A.NORMAL!==undefined)geo.setAttribute('normal',accessor(A.NORMAL));
       if(A.TEXCOORD_0!==undefined)geo.setAttribute('uv',accessor(A.TEXCOORD_0));
+      if(A.TEXCOORD_1!==undefined)geo.setAttribute('aSpot',accessor(A.TEXCOORD_1));      // 둘레 건물의 가운데 자리
       if(p.indices!==undefined)geo.setIndex(accessor(p.indices));
       if(A.NORMAL===undefined)geo.computeVertexNormals();
       o.add(new THREE.Mesh(geo,await material(p.material)));

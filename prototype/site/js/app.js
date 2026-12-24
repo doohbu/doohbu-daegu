@@ -5,6 +5,7 @@ import { TOLERANCE, penetration, pointInside, unsupportedOnWall, outsideRoof, ne
 import { readSite, heightLabel, heightSummary, countDongs } from './site.js';
 import { loadGLB } from './glb.js';
 import { loadLand } from './land.js';
+import { loadAround, paintAround } from './around.js';
 import { dress, shine, setNightLight } from './night.js';
 import { loadCatalogs, loadIndex, findComplexes } from './search.js';
 
@@ -69,7 +70,8 @@ const modelGroup = new THREE.Group();
 const sceneryGroup = new THREE.Group();
 const landGroup = new THREE.Group();
 let land=null;               // 항공 사진을 입힌 땅 (없으면 ground 평면만 쓴다)
-scene.add(markerGroup,lightGroup,modelGroup,sceneryGroup,landGroup);
+const aroundGroup = new THREE.Group();        // 단지 둘레의 3D. 누르는 곳을 가리지 않게 pick 에는 넣지 않는다
+scene.add(markerGroup,lightGroup,modelGroup,sceneryGroup,landGroup,aroundGroup);
 const tempV=new THREE.Vector3();
 const labels = document.createElement('div');
 labels.style.cssText='position:absolute;inset:0;pointer-events:none;overflow:hidden;';
@@ -280,7 +282,7 @@ function lampOf(e){
   if(e.type==='line')return {...base,a,b,power:e.intensity*.38};
   return {...base,a,b,dir:washDirection(a,b,e.points[2],n),reach:THREE.MathUtils.clamp(5+e.intensity*.85,6,13),power:e.intensity*.5};
 }
-function relight(){shine([...modelGroup.children,...sceneryGroup.children,...landGroup.children,ground],installed.map(lampOf));}
+function relight(){shine([...modelGroup.children,...sceneryGroup.children,...landGroup.children,...aroundGroup.children,ground],installed.map(lampOf));}
 function rebuildEntries(){
   for(const e of installed)disposeEntry(e);
   for(const e of installed){e.visual=createVisual(e);e.warning=checkEntry(e).warning||'';}
@@ -564,6 +566,7 @@ $('fileImport').onchange=async e=>{const file=e.target.files?.[0];if(!file)retur
 };
 /** 땅의 색. 밤에는 도시의 옅은 빛을 흉내 내 사진을 밝힌다 (그대로 두면 길과 주차장이 까맣게 묻힌다) */
 function paintPlain(){
+  paintAround(aroundGroup.children,night);
   if(!land){ground.material.color.set(night?0x66707c:0x203c34);return;}
   const k=night?3.2:1;ground.material.color.copy(land.tone).multiplyScalar(k);for(const m of land.meshes)m.material.color.setScalar(k);
 }
@@ -598,6 +601,7 @@ async function savePicture(){
 $('btnPicture').onclick=()=>savePicture().catch(err=>{console.error(err);setStatus('그림을 만들지 못했어요. 다시 눌러 주세요.','bad');});
 $('btnDay').onclick=()=>setNight(false);$('btnNight').onclick=()=>setNight(true);
 $('btnHome').onclick=goHome;
+$('btnAround').onclick=()=>{aroundGroup.visible=!aroundGroup.visible;$('btnAround').setAttribute('aria-pressed',aroundGroup.visible);$('btnAround').classList.toggle('active',aroundGroup.visible);};
 $('btnCancel').onclick=clearPending;
 $('btnBack').onclick=()=>{selectedId=null;refreshList();guidance();};
 $('btnFold').onclick=()=>fold(!$('panel').classList.contains('folded'));
@@ -706,6 +710,29 @@ async function watchFacade(url){
     facadeNote(s.text);await new Promise(ok=>setTimeout(ok,1500));
   }
 }
+// ---- 단지 둘레의 3D: 건물을 먼저 열어 주고 뒤이어 불러온다. 서버가 만들고 있으면 기다렸다가 넣는다 ----
+async function showAround(list,url){
+  if(!list.length)return false;
+  const b=site.buildings.map(e=>e.bounds),box=[0,1].map(k=>Math.min(...b.map(e=>e[k]))).concat([2,3].map(k=>Math.max(...b.map(e=>e[k]))));
+  const got=await loadAround(list,url,box,Math.min(...site.buildings.map(e=>e.base_y)),touch.matches?2048:0);if(!got.length)return false;
+  aroundGroup.add(...got);paintPlain();relight();$('btnAround').hidden=false;window.__hanaAround=got.map(g=>g.name);return true;
+}
+async function watchAround(url){
+  try{
+    if(site.around.length){
+      facadeNote('둘레의 길과 건물을 불러오는 중입니다.');const ok=await showAround(site.around,url);
+      facadeNote(ok?'':'둘레의 3D를 읽지 못했습니다. 새로고침하면 다시 불러옵니다.');if(!ok)setTimeout(()=>facadeNote(''),8000);return;
+    }
+    const m=url.pathname.match(/\/sites\/auto\/([A-Z]\d+)\/site\.json$/);if(!m)return;await checkMaker();if(!canMake)return;
+    for(let miss=0;miss<20;){
+      let s=null;try{s=await (await fetch(`./api/complex/${m[1]}`,{cache:'no-store',headers:{'X-Light-App':'1'}})).json();}catch{miss++;await new Promise(ok=>setTimeout(ok,1500));continue;}
+      const a=s.around;
+      if(a?.state==='ready'){await showAround(readSite(await (await fetch(url,{cache:'no-store'})).json()).around,url);facadeNote(a.text,true);setTimeout(()=>facadeNote(''),6000);return;}
+      if(!a||a.state==='none'||a.state==='failed'){if(a?.text){facadeNote(a.text);setTimeout(()=>facadeNote(''),8000);}return;}
+      facadeNote(a.text);await new Promise(ok=>setTimeout(ok,2500));
+    }
+  }catch(err){console.warn(err);facadeNote('');}
+}
 function stopMaking(){making=null;$('making').hidden=true;$('finderForm').hidden=false;}
 $('btnOther').onclick=()=>{stopMaking();$('finderInput').focus();$('finderInput').select();};
 function finderNote(text,none=false){$('finderInfo').textContent=text;$('finderInfo').classList.toggle('none',none);}
@@ -774,7 +801,7 @@ async function init(){
       if(land){for(const m of land.meshes){dress(m);m.userData.night.floorY=land.top;landGroup.add(m);}for(const name of site.ground.hides||[]){const o=sceneryGroup.getObjectByName(name);if(o)o.visible=false;}paintPlain();relight();}
       else{site.terrain_note='';site.notes=[...site.notes,'땅 사진을 읽지 못해 평평한 바닥으로 보임'];}
     }
-    dataLoaded=true;watchFacade(url);
+    dataLoaded=true;watchFacade(url).finally(()=>watchAround(url));
     const notes=[site.name,`${site.label} ${countDongs(site).toLocaleString()}동`,heightSummary(site),site.terrain_note];
     if(!site.real)notes.push(site.old?'실제 대구 데이터가 아닙니다. 먼저 OSM 수집 스크립트를 실행하세요':'실제 건물이 아닙니다');
     if(site.kind==='estimated')notes.push('추정 모델');

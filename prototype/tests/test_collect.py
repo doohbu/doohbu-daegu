@@ -138,7 +138,7 @@ def main():
                 w = pg.evaluate("()=>{const r=__t.records()[0],w=r.walls[0];return {a:w.a,b:w.b,n:w.normal,h:w.y1,id:r.id}}")
                 pg.evaluate("w=>{for(const f of [.1,.9])__t.select({point:new __t.THREE.Vector3(w.a[0]+(w.b[0]-w.a[0])*f,w.h/2,w.a[1]+(w.b[1]-w.a[1])*f),normal:new __t.THREE.Vector3(w.n[0],0,w.n[1]),buildingId:w.id,isBuilding:true,isSky:false})}", w)
                 (sites / 'go').touch()
-                pg.wait_for_function("document.getElementById('facade').textContent.includes('붙였습니다')", timeout=20000)
+                pg.wait_for_function("document.getElementById('facade').textContent.includes('붙였습니다')", timeout=20000, polling=200)
                 R.add('외벽이 준비되면 저절로 바뀜', len(pg.evaluate('()=>__t.plain()')) == 1 and pg.evaluate("()=>__t.scene.children.some(g=>g.children.some(c=>c.userData.buildingId))"), '새로고침 없이 바뀌고 단 조명은 그대로다')
                 n = len(SEEN)
                 pg.goto(base)
