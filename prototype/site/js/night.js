@@ -11,6 +11,9 @@ export const setNightLight=on=>{night.value=on?1:0;};
 const HEAD=`
 varying vec3 vAt; varying vec2 vWall;
 uniform float uNight; uniform sampler2D uFix; uniform int uFixN; uniform vec4 uFloor;
+#ifdef PANES
+uniform sampler2D uPane;
+#endif
 float rnd(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
 vec3 fixtures(vec3 P,vec3 N){
   vec3 sum=vec3(0.);
@@ -42,6 +45,13 @@ vec3 windows(vec3 base){
   vec3 key=vec3(id,uFloor.w+floor(L*7.+.5));
   if(rnd(key)>(id.y<1.?.08:.3))return vec3(0.);
   vec2 w=max(fwidth(q),vec2(.004));
+#ifdef PANES
+  // 벽 사진에서 찾아 둔 창 네모 (칸 안의 왼쪽 · 오른쪽 · 아래 · 위). 없는 칸은 켜지 않는다
+  vec4 R=texelFetch(uPane,ivec2(id),0);if(R.y<=R.x)return vec3(0.);
+  float pane=smoothstep(R.x,R.x+w.x,f.x)*(1.-smoothstep(R.y-w.x,R.y,f.x))*smoothstep(R.z,R.z+w.y,f.y)*(1.-smoothstep(R.w-w.y,R.w,f.y));
+  if((R.y-R.x)*L/n>1.3)pane*=1.-.5*(1.-smoothstep(.0,.015,abs(f.x-(R.x+R.y)*.5)));
+  pane*=.72+.28*smoothstep(.3,1.3,dot(base,vec3(.2126,.7152,.0722))/max(dot(textureLod(map,vMapUv,3.).rgb,vec3(.2126,.7152,.0722)),.01));
+#else
   float pane=smoothstep(.14,.14+w.x,f.x)*(1.-smoothstep(.86-w.x,.86,f.x))*smoothstep(.26,.26+w.y,f.y)*(1.-smoothstep(.86-w.y,.86,f.y));
 #ifdef USE_MAP
   // 사진이 있으면 그 칸에서 둘레보다 어두운 곳 (유리) 만 밝힌다. 나뭇잎은 뺀다
@@ -51,15 +61,16 @@ vec3 windows(vec3 base){
   if(vWall.y<0.)return vec3(0.);                       // 짧은 옆벽에는 창이 없다고 본다
   pane*=1.-.55*(1.-smoothstep(.0,.03,abs(f.x-.5)));
 #endif
+#endif
   vec3 tone=mix(vec3(1.,.55,.2),vec3(.72,.86,1.),step(.78,rnd(key+7.)));
   return tone*pane*(.16+.34*rnd(key+3.));
 }
 `;
 /** 재질의 사본에 밤 계산을 붙인다. own = 건물마다 하나인 값 */
-function dressMaterial(source,own){
-  const m=source.clone();
+function dressMaterial(source,own,panes=null){
+  const m=source.clone();if(panes)m.defines={...m.defines,PANES:''};
   m.onBeforeCompile=s=>{
-    Object.assign(s.uniforms,{uNight:night,uFix:own.uFix,uFixN:own.uFixN,uFloor:own.uFloor});
+    Object.assign(s.uniforms,{uNight:night,uFix:own.uFix,uFixN:own.uFixN,uFloor:own.uFloor});if(panes)s.uniforms.uPane={value:panes};
     s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nattribute vec2 aWall;varying vec3 vAt;varying vec2 vWall;')
       .replace('#include <project_vertex>','#include <project_vertex>\nvAt=(modelMatrix*vec4(transformed,1.)).xyz;vWall=aWall;');
     s.fragmentShader=s.fragmentShader.replace('#include <map_pars_fragment>','#include <map_pars_fragment>'+HEAD)
@@ -68,7 +79,7 @@ function dressMaterial(source,own){
         if(uFixN>0){vec3 face=normalize(cross(dFdx(vAt),dFdy(vAt)));if(dot(face,cameraPosition-vAt)<0.)face=-face;
           reflectedLight.directDiffuse+=fixtures(vAt,face)*BRDF_Lambert(diffuseColor.rgb);}`);
   };
-  m.customProgramCacheKey=()=>'hana-night';
+  m.customProgramCacheKey=()=>panes?'hana-night-panes':'hana-night';
   return m;
 }
 /** 꼭짓점마다 (벽 왼쪽 끝에서 잰 거리, 벽 길이). 벽이 아니면 0, 창이 없을 짧은 옆벽은 길이를 음수로 적는다.
@@ -97,20 +108,86 @@ function wallCoords(mesh,record){
   }
   g.setAttribute('aWall',new THREE.BufferAttribute(out,2));
 }
+const CELL=3.4,ROWS=12,COLS=12,BEAT=.4;               // 창을 찾는 칸: 너비 약 3.4 m × 한 층, 한 칸을 12 × 12 로 나눠 본다
+let sheet=null;
+/** 벽 하나를 통째로 덮는 사진에서 켤 수 있는 창 네모를 찾는다. 벽 사진이 아니면 (되풀이되는 무늬 · 여러 벽) null.
+ * 층마다 같은 자리에 되풀이되고, 위아래로 벽이 보이는 어두운 네모만 창으로 본다. 나무 · 그늘 · 창 없는 옆벽은 여기서 빠진다. */
+function findPanes(mesh,floors,step,floorY){
+  const map=mesh.material.map,im=map?.image,g=mesh.geometry,wall=g.attributes.aWall,uv=g.attributes.uv,pos=g.attributes.position;
+  if(!im||!uv||!wall||!floors||map.repeat.x!==1||map.repeat.y!==1)return null;
+  const L=Math.abs(wall.getY(0));if(L<2)return null;
+  const v=new THREE.Vector3(),fit=[[0,0,0,0,0],[0,0,0,0,0]];
+  for(let i=0;i<pos.count;i++){
+    const s=uv.getX(i),t=uv.getY(i);
+    if(Math.abs(Math.abs(wall.getY(i))-L)>.01||s<-.02||s>1.02||t<-.02||t>1.02)return null;
+    const y=v.fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld).y;
+    [[wall.getX(i),s],[y,t]].forEach(([a,b],k)=>{const f=fit[k];f[0]++;f[1]+=a;f[2]+=b;f[3]+=a*a;f[4]+=a*b;});
+  }
+  const line=f=>{const d=f[0]*f[3]-f[1]*f[1];if(d<1e-6)return null;const k=(f[0]*f[4]-f[1]*f[2])/d;return [(f[2]-k*f[1])/f[0],k];},U=line(fit[0]),V=line(fit[1]);
+  if(!U||!V||Math.abs(U[1]*L)<.5)return null;
+  const n=Math.max(1,Math.floor(L/CELL+.5)),W=n*COLS,H=floors*ROWS,cw=Math.min(im.width,Math.ceil(W/Math.abs(U[1]*L))),ch=Math.min(im.height,Math.ceil(H/Math.abs(V[1]*step*floors)));
+  sheet??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+  sheet.canvas.width=cw;sheet.canvas.height=ch;sheet.imageSmoothingQuality='high';sheet.drawImage(im,0,0,cw,ch);
+  const D=sheet.getImageData(0,0,cw,ch).data,Y=new Float32Array(W*H).fill(-1);          // -1 = 볼 수 없는 자리 (잎 · 사진 없음)
+  for(let j=0;j<H;j++)for(let i=0;i<W;i++){
+    const x=Math.floor((U[0]+U[1]*(i+.5)/W*L)*cw),y=Math.floor((V[0]+V[1]*(floorY+(j+.5)/ROWS*step))*ch);if(x<0||y<0||x>=cw||y>=ch)continue;
+    const k=(y*cw+x)*4,r=D[k],e=D[k+1],b=D[k+2];if(e-Math.max(r,b)>10||(Math.abs(r-165)<3&&Math.abs(e-165)<3&&Math.abs(b-165)<3))continue;
+    Y[j*W+i]=.2126*r+.7152*e+.0722*b;
+  }
+  // 어두운 자리: 둘레 세 칸 × 세 층에서 밝은 쪽 (벽) 보다 뚜렷이 어둡다
+  const dark=new Int8Array(W*H).fill(-1);
+  for(let f=0;f<floors;f++)for(let c=0;c<n;c++){
+    const near=[];for(let j=Math.max(0,f-1)*ROWS;j<Math.min(floors,f+2)*ROWS;j+=2)for(let i=Math.max(0,c-1)*COLS;i<Math.min(n,c+2)*COLS;i+=2)if(Y[j*W+i]>=0)near.push(Y[j*W+i]);
+    if(near.length<20)continue;near.sort((a,b)=>a-b);const wallY=near[Math.floor(near.length*.8)];
+    for(let j=f*ROWS;j<(f+1)*ROWS;j++)for(let i=c*COLS;i<(c+1)*COLS;i++)if(Y[j*W+i]>=0)dark[j*W+i]=Y[j*W+i]<wallY*.74?1:0;
+  }
+  // 층마다 되풀이되는 가로 무늬가 있는가: 칸마다 줄 밝기를 위아래 네 층에서 한 층쯤 밀어 맞춰 본다 (사진의 층 높이는 조금 다를 수 있다)
+  const row=new Float32Array(n*H).fill(NaN);
+  for(let c=0;c<n;c++){
+    const raw=[];for(let j=0;j<H;j++){let t=0,k=0;for(let i=c*COLS;i<(c+1)*COLS;i++)if(Y[j*W+i]>=0){t+=Y[j*W+i];k++;}raw.push(k>=COLS*.6?t/k:NaN);}
+    for(let j=0;j<H;j++){let t=0,k=0;for(let q=Math.max(0,j-ROWS/2);q<=Math.min(H-1,j+ROWS/2);q++)if(raw[q]===raw[q]){t+=raw[q];k++;}if(k>=ROWS*.6)row[c*H+j]=(raw[j]-t/k)/Math.max(t/k,8);}
+  }
+  // 짧은 벽은 창 없는 옆벽이 많고 패널 이음매가 옅게 되풀이되므로 더 뚜렷해야 창으로 본다
+  const short=L<20,faint=short?.06:.022;
+  const beat=(f,c)=>{let best=0;const y0=Math.max(0,(f-4)*ROWS),y1=Math.min(H,(f+5)*ROWS);
+    for(let lag=ROWS-3;lag<=ROWS+3;lag++){let ab=0,aa=0,bb=0,k=0;for(let j=y0;j+lag<y1;j++){const p=row[c*H+j],q=row[c*H+j+lag];if(p!==p||q!==q)continue;ab+=p*q;aa+=p*p;bb+=q*q;k++;}
+      if(k>=ROWS*2&&Math.sqrt(aa/k)>faint)best=Math.max(best,ab/Math.sqrt(aa*bb+1e-9));}
+    return best;};
+  const largest=(on,w0,h0)=>{                           // 칸 안에서 가장 큰 어두운 네모. 한 층을 다 채우면 창이 아니라 그늘이다
+    let best=0,box=null;
+    for(let y0=0;y0<ROWS;y0++){const ok=new Array(COLS).fill(true);
+      for(let y1=y0;y1<ROWS;y1++){let run=0;
+        for(let i=0;i<=COLS;i++){if(i<COLS)ok[i]&&=on(y1,i);if(i<COLS&&ok[i]){run++;continue;}
+          const size=run*(y1-y0+1);if(size>best){best=size;box=[i-run,i,y0,y1+1];}run=0;}}}
+    return box&&(box[1]-box[0])/COLS*L/n>=w0&&(box[3]-box[2])/ROWS*step>=h0&&box[3]-box[2]<=ROWS-2?box:null;};
+  const out=new Float32Array(n*floors*4);let found=0;
+  for(let f=0;f<floors;f++)for(let c=0;c<n;c++){
+    let seen=0;for(let j=f*ROWS;j<(f+1)*ROWS;j++)for(let i=c*COLS;i<(c+1)*COLS;i++)seen+=Y[j*W+i]>=0;
+    if(seen<ROWS*COLS*.6||beat(f,c)<BEAT)continue;
+    const at=(k,j,i)=>dark[(k*ROWS+j)*W+c*COLS+i];
+    const box=largest((j,i)=>{let on=0,all=0;for(let k=Math.max(0,f-2);k<=Math.min(floors-1,f+2);k++){const d=at(k,j,i);if(d>=0){on+=d;all++;}}return all>=2&&on/all>=.6;},.8,.7)
+      ||largest((j,i)=>at(f,j,i)===1,.8,.7)||[COLS*.2,COLS*.8,ROWS*.3,ROWS*.8];      // 자리를 못 찾으면 칸 가운데
+    out.set([Math.max(.04,box[0]/COLS),Math.min(.96,box[1]/COLS),box[2]/ROWS,box[3]/ROWS],(f*n+c)*4);found++;
+  }
+  if(found<n*floors*(short?.24:.06))out.fill(0);                    // 드문드문 나온 네모는 얼룩이다
+  const t=new THREE.DataTexture(out,n,floors,THREE.RGBAFormat,THREE.FloatType);t.needsUpdate=true;t.userData={found,of:n*floors};return t;
+}
 /** 건물 (또는 땅 · 둘레) 하나에 밤 계산을 붙인다 */
 export function dress(object,record=null){
   const data=new Float32Array(5*4*MOST),picture=new THREE.DataTexture(data,5,MOST,THREE.RGBAFormat,THREE.FloatType),made=new Map();
   const floors=record?record.floors||Math.max(1,Math.round(record.height/3)):0,tall=record?(record.roof_height<record.height?record.roof_height:record.height-Math.min(.5,record.height*.05)):1;
   let seed=0;for(const c of String(record?.id??''))seed=(seed*31+c.charCodeAt(0))%997;
   const own={uFix:{value:picture},uFixN:{value:0},uFloor:{value:new THREE.Vector4(record?.base_y??0,tall/Math.max(1,floors),floors,seed)}};
-  object.updateMatrixWorld(true);
+  const free=[picture];object.updateMatrixWorld(true);
   object.traverse(o=>{
     if(!o.isMesh)return;
     if(record)wallCoords(o,record);
+    const panes=record&&findPanes(o,floors,tall/Math.max(1,floors),record.base_y??0);
+    if(panes){free.push(panes);o.material=dressMaterial(o.material,own,panes);return;}
     if(!made.has(o.material))made.set(o.material,dressMaterial(o.material,own));
     o.material=made.get(o.material);
   });
-  object.userData.night={own,record,free:()=>picture.dispose()};
+  object.userData.night={own,record,free:()=>free.forEach(t=>t.dispose())};
 }
 /** lamps = [{kind, a, b, normal, dir, reach, cos, power, color, buildingId}] 를 가까운 건물에 나눠 준다 */
 export function shine(objects,lamps){
