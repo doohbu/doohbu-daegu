@@ -39,6 +39,14 @@ def main():
     query, mounts = ('?site=sites/x/site.json', {'sites/x': o.site_dir}) if o.site_dir else ('?site=data/example/site.json', None)
     tag = Path(o.site_dir).name if o.site_dir else 'example'
     with app(query, mounts, frozen=True) as (pg, log):
+        # 거의 나란한 두 벽이 만나는 모서리: 한 삼각형의 꼭짓점은 모두 같은 벽을 써야 창이 끊기지 않는다
+        bend = pg.evaluate("""async()=>{const T=await import('three'),N=await import(new URL('js/night.js',document.baseURI).href),P=[[0,0],[20,0],[39,3],[39,-12],[0,-12]],walls=P.map((a,i)=>{const b=P[(i+1)%P.length],L=Math.hypot(b[0]-a[0],b[1]-a[1]);return {id:'w'+i,a,b,length:L,normal:[-(b[1]-a[1])/L,(b[0]-a[0])/L],y0:0,y1:30};}),out=[];
+          for(const shared of [false,true]){const g=new T.BufferGeometry(),V=[],F=[],M=[];const quad=(w,k)=>{const n=V.length/3;V.push(w.a[0],0,w.a[1],w.b[0],0,w.b[1],w.b[0],30,w.b[1],w.a[0],30,w.a[1]);for(let i=0;i<4;i++)M.push(w.normal[0],0,w.normal[1]);F.push(n,n+1,n+2,n,n+2,n+3);};
+            if(shared){V.push(0,0,0,20,0,0,20,30,0,0,30,0,39,0,3,39,30,3);for(let i=0;i<6;i++)M.push(0,0,1);F.push(0,1,2,0,2,3,1,4,5,1,5,2);}else walls.slice(0,2).forEach(quad);
+            g.setAttribute('position',new T.Float32BufferAttribute(V,3));g.setAttribute('normal',new T.Float32BufferAttribute(M,3));g.setIndex(F);const m=new T.Mesh(g,new T.MeshStandardMaterial());N.dress(m,{id:'1',floors:10,height:30,roof_height:30,base_y:0,walls});
+            const A=m.geometry.attributes.aWall,I=m.geometry.index,c=I?I.count:A.count,L=[];for(let t=0;t<c;t+=3)L.push([0,1,2].map(j=>+Math.abs(A.getY(I?I.getX(t+j):t+j)).toFixed(2)));out.push(L);}
+          return out;}""")
+        R.add('나란한 벽이 만나는 모서리에서도 창이 끊기지 않는다', all(len(set(t)) == 1 and t[0] > 0 for part in bend for t in part) and all(len({t[0] for t in part}) == 2 for part in bend), str(bend))
         w, at, d = facing(pg)
         n = [w['n'][0], 0, w['n'][1]]
         grid = [at((i + .5) / 60, (j + .5) / 40) for i in range(60) for j in range(40)]

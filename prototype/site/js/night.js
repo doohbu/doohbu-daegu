@@ -71,14 +71,27 @@ function dressMaterial(source,own){
   m.customProgramCacheKey=()=>'hana-night';
   return m;
 }
-/** 꼭짓점마다 (벽 왼쪽 끝에서 잰 거리, 벽 길이). 벽이 아니면 0, 창이 없을 짧은 옆벽은 길이를 음수로 적는다. */
+/** 꼭짓점마다 (벽 왼쪽 끝에서 잰 거리, 벽 길이). 벽이 아니면 0, 창이 없을 짧은 옆벽은 길이를 음수로 적는다.
+ * 벽은 삼각형마다 하나로 정한다. 꼭짓점마다 고르면 거의 나란한 두 벽이 만나는 모서리에서 서로 다른 벽을 골라 창이 사라진다. */
 function wallCoords(mesh,record){
-  const g=mesh.geometry,pos=g.attributes.position,nor=g.attributes.normal,out=new Float32Array(pos.count*2);
-  const longest=Math.max(...record.walls.map(w=>w.length)),p=new THREE.Vector3(),n=new THREE.Vector3(),nm=new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+  const longest=Math.max(...record.walls.map(w=>w.length)),nm=new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld),p=new THREE.Vector3(),c=new THREE.Vector3(),n=new THREE.Vector3(),v=new THREE.Vector3();
+  const pick=g=>{
+    const pos=g.attributes.position,nor=g.attributes.normal,ix=g.index,own=new Array(pos.count),count=ix?ix.count:pos.count;let clash=false;
+    for(let t=0;t+2<count;t+=3){
+      const k=[0,1,2].map(j=>ix?ix.getX(t+j):t+j);c.set(0,0,0);n.set(0,0,0);
+      for(const i of k){c.add(v.fromBufferAttribute(pos,i));n.add(v.fromBufferAttribute(nor,i));}
+      c.divideScalar(3).applyMatrix4(mesh.matrixWorld);n.applyMatrix3(nm).normalize();
+      const at=[c.x,c.y,c.z],w=Math.abs(n.y)>.5?null:nearestWall(record,at,[n.x,0,n.z])||nearestWall(record,at,[-n.x,0,-n.z]);
+      for(const i of k){if(own[i]!==undefined&&own[i]!==w)clash=true;own[i]=w;}
+    }
+    return [own,clash];
+  };
+  let g=mesh.geometry,[own,clash]=pick(g);
+  if(clash&&g.index){g=mesh.geometry=g.toNonIndexed();[own]=pick(g);}      // 두 벽이 꼭짓점을 나눠 쓰면 떼어 놓는다
+  const pos=g.attributes.position,out=new Float32Array(pos.count*2);
   for(let i=0;i<pos.count;i++){
-    n.fromBufferAttribute(nor,i).applyMatrix3(nm).normalize();if(Math.abs(n.y)>.5)continue;
+    const w=own[i];if(!w)continue;
     p.fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld);
-    const at=[p.x,p.y,p.z],w=nearestWall(record,at,[n.x,0,n.z])||nearestWall(record,at,[-n.x,0,-n.z]);if(!w)continue;
     out[i*2]=((p.x-w.a[0])*(w.b[0]-w.a[0])+(p.z-w.a[1])*(w.b[1]-w.a[1]))/w.length;
     out[i*2+1]=w.length<=14&&w.length<longest*.35?-w.length:w.length;
   }
