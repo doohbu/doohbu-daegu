@@ -576,6 +576,10 @@ function setNight(value){
   ambient.intensity=value?.32:2.6;sun.color.set(value?0xa9c0ff:0xffedd3);sun.intensity=value?.12:2.3;renderer.toneMappingExposure=value?1.3:1.15;
   $('btnDay').classList.toggle('active',!value);$('btnNight').classList.toggle('active',value);
 }
+function download(blob,name,kind){
+  const d=new Date(),two=v=>String(v).padStart(2,'0'),a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=`${name.replace(/[\\/:*?"<>|]+/g,' ').trim()}-${kind}-${d.getFullYear()}${two(d.getMonth()+1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
 // ---- 밤 그림 저장: 지금 보는 쪽을 밤으로 다시 그려 한 장으로 내려받는다 ----
 async function savePicture(){
   if(!dataLoaded)return;
@@ -594,11 +598,32 @@ async function savePicture(){
   }
   const blob=await new Promise(ok=>out.toBlob(ok,'image/png'));
   if(!blob){setStatus('그림을 만들지 못했어요. 다른 창을 닫고 다시 눌러 주세요.','bad');return;}
-  const d=new Date(),two=v=>String(v).padStart(2,'0'),a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);a.download=`${site.name.replace(/[\\/:*?"<>|]+/g,' ').trim()}-밤-${d.getFullYear()}${two(d.getMonth()+1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  download(blob,site.name,'밤');
   setStatus(`밤 그림을 내려받았어요 (${w} × ${h}).`,'done');
 }
 $('btnPicture').onclick=()=>savePicture().catch(err=>{console.error(err);setStatus('그림을 만들지 못했어요. 다시 눌러 주세요.','bad');});
+// ---- 고품질 저장: 지금 시점과 조명을 서버로 보내 따로 그린 그림을 받는다. 그리는 동안 계속 쓸 수 있다 ----
+function pictureSite(){try{return siteURL().pathname.match(/\/sites\/((?:auto\/)?[\w-]+)\/site\.json$/)?.[1]||null;}catch{return null;}}
+async function saveFine(){
+  if(!dataLoaded)return;
+  const btn=$('btnFine'),face=btn.innerHTML,H={'X-Light-App':'1'},sorry=text=>setStatus(`${text||'고품질 그림을 그리지 못했습니다.'} ‘밤 그림 저장’은 그대로 쓸 수 있어요.`,'bad');
+  const body={site:pictureSite(),plan:planJSON(),view:{position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov},
+    aspect:THREE.MathUtils.clamp(camera.aspect,1,2.4),width:touch.matches?1920:2560,around:aroundGroup.visible},name=site.name;
+  btn.disabled=true;btn.textContent='고품질 그림을 부탁하는 중…';setStatus('고품질 그림을 그리고 있어요. 다 되면 저절로 내려받습니다. 그동안 계속 쓰셔도 됩니다.');
+  try{
+    const r=await fetch('./api/picture',{method:'POST',headers:{...H,'Content-Type':'application/json'},body:JSON.stringify(body)});let s=await r.json();
+    if(!r.ok){sorry(s.text);return;}
+    for(let miss=0;s.state==='waiting'||s.state==='working';){
+      btn.textContent=(s.state==='waiting'&&s.ahead?`앞에 ${s.ahead}장 · 기다리는 중…`:s.text.replace(/\.$/,'')+'…')+` ${Math.round(s.seconds)}초`;
+      await new Promise(ok=>setTimeout(ok,1000));
+      try{const q=await fetch(`./api/picture/${s.id}`,{cache:'no-store',headers:H});if(q.status===404){s={state:'failed'};break;}if(!q.ok)throw 0;s=await q.json();miss=0;}catch{if(++miss>20){s={state:'failed',text:'서버와 연결이 끊겼습니다.'};}}
+    }
+    if(s.state!=='ready'){sorry(s.text);return;}
+    const q=await fetch(`./api/picture/${s.id}.png`,{cache:'no-store'});if(!q.ok)throw new Error(`HTTP ${q.status}`);
+    download(await q.blob(),name,'밤-고품질');setStatus('고품질 밤 그림을 내려받았어요.','done');
+  }finally{btn.innerHTML=face;btn.disabled=false;}
+}
+$('btnFine').onclick=()=>saveFine().catch(err=>{console.error(err);setStatus('고품질 그림을 받지 못했어요. ‘밤 그림 저장’은 그대로 쓸 수 있어요.','bad');});
 $('btnDay').onclick=()=>setNight(false);$('btnNight').onclick=()=>setNight(true);
 $('btnHome').onclick=goHome;
 $('btnAround').onclick=()=>{aroundGroup.visible=!aroundGroup.visible;$('btnAround').setAttribute('aria-pressed',aroundGroup.visible);$('btnAround').classList.toggle('active',aroundGroup.visible);};
@@ -807,7 +832,7 @@ async function init(){
       if(land){for(const m of land.meshes){dress(m);m.userData.night.floorY=land.top;landGroup.add(m);}for(const name of site.ground.hides||[]){const o=sceneryGroup.getObjectByName(name);if(o)o.visible=false;}paintPlain();relight();}
       else{site.terrain_note='';site.notes=[...site.notes,'땅 사진을 읽지 못해 평평한 바닥으로 보임'];}
     }
-    dataLoaded=true;watchFacade(url).finally(()=>watchAround(url));
+    dataLoaded=true;$('btnFine').hidden=!(pictureSite()&&response.headers.get('X-Light-Picture')==='1');watchFacade(url).finally(()=>watchAround(url));
     const notes=[site.name,`${site.label} ${countDongs(site).toLocaleString()}동`,heightSummary(site),site.terrain_note];
     if(!site.real)notes.push(site.old?'실제 대구 데이터가 아닙니다. 먼저 OSM 수집 스크립트를 실행하세요':'실제 건물이 아닙니다');
     if(site.kind==='estimated')notes.push('추정 모델');

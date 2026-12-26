@@ -31,6 +31,12 @@
 ## 둘레 단계 (`app_server.py --around-cmd`)
 외벽 단계가 끝난 뒤 같은 꼴로 부른다. `ready` 가 되면 폴더의 `site.json` 에 `around` 가 있어야 한다. 이 명령과 사진도 저장소에 없다.
 
+## 고품질 그림 (`app_server.py --picture-cmd`)
+주면 화면에 '고품질로 저장' 단추가 생긴다. `<명령> <단지 폴더> <부탁 json> <그림.png>` 를 한 번에 하나씩 부른다. 명령은 외벽 단계와 같은 한 줄 JSON 으로 알리고, `ready` 면 그림 파일이 있어야 한다.
+- 부탁: `{"plan": {"entries": [...]}, "view": {"position", "target", "fov"}, "size": [가로, 세로], "around": 둘레를 보이는지}`. 조명은 '작업 저장' 의 `entries` 에서 필요한 값만 고른 것이다.
+- 앱이 쓰는 주소: `POST /api/picture` (위의 값 + `site`) → `{"id", "state", ...}`, `GET /api/picture/<id>` 진행, `GET /api/picture/<id>.png` 결과. 기다리는 것은 5장까지, 결과는 메모리에 15분만 둔다.
+- 멈추면 앱은 까닭을 알리고, 브라우저에서 바로 그리는 '밤 그림 저장' 을 쓰게 한다. 그리는 명령은 이 저장소에 없다. `--public` 에는 쓰지 않는다.
+
 ## 좌표
 - x 는 동, y 는 위, z 는 남이다 (−z 가 북). 단위는 m 다.
 - 평면의 점은 `[x, z]` 로 적는다.
